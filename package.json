@@ -1,7 +1,7 @@
 {
   "name": "frog-workout-tracker",
   "main": "expo-router/entry",
-  "version": "0.1.4-beta",
+  "version": "0.1.5-beta",
   "expo": {
     "install": {
       "exclude": [

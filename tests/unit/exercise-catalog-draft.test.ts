@@ -304,6 +304,75 @@ describe('exercise catalog draft csv', () => {
     });
   });
 
+  it('adds the seven new library exercises with reviewed muscles and equipment', () => {
+    const { rows } = parseDraftCsv(fs.readFileSync(draftPath, 'utf8'));
+    const rowByName = new Map(rows.map((row) => [row.name, row]));
+
+    expect(rowByName.get('Cadeira abdutora')).toMatchObject({
+      slug: 'seated-hip-abduction-machine',
+      aliases: 'Seated Hip Abductor Machine|Hip Abductor Machine',
+      muscleGroup: 'glutes',
+      secondaryMuscles: 'hamstrings',
+      equipment: 'machine',
+      equipmentDetail: 'Máquina guiada',
+      status: 'novo',
+    });
+    expect(rowByName.get('Cadeira adutora')).toMatchObject({
+      slug: 'seated-hip-adduction-machine',
+      aliases: 'Seated Hip Adductor Machine|Hip Adductor Machine|Machine Hip Adduction',
+      muscleGroup: 'glutes',
+      secondaryMuscles: 'quads',
+      equipment: 'machine',
+      equipmentDetail: 'Máquina guiada',
+      status: 'novo',
+    });
+    expect(rowByName.get('Abdutora articulada')).toMatchObject({
+      slug: 'plate-loaded-hip-abduction',
+      aliases: 'Plate-Loaded Hip Abductor|Lever Hip Abduction',
+      muscleGroup: 'glutes',
+      secondaryMuscles: 'hamstrings',
+      equipment: 'machine',
+      equipmentDetail: 'Máquina articulada',
+      status: 'novo',
+    });
+    expect(rowByName.get('Adutora articulada')).toMatchObject({
+      slug: 'plate-loaded-hip-adduction',
+      aliases: 'Plate-Loaded Hip Adductor|Lever Hip Adduction',
+      muscleGroup: 'glutes',
+      secondaryMuscles: 'quads',
+      equipment: 'machine',
+      equipmentDetail: 'Máquina articulada',
+      status: 'novo',
+    });
+    expect(rowByName.get('Puxada alta articulada')).toMatchObject({
+      slug: 'plate-loaded-lat-pulldown',
+      aliases: 'Plate-Loaded Lat Pulldown|Lever Lat Pulldown',
+      muscleGroup: 'back',
+      secondaryMuscles: 'biceps',
+      equipment: 'machine',
+      equipmentDetail: 'Máquina articulada',
+      status: 'novo',
+    });
+    expect(rowByName.get('Remada baixa no trilho')).toMatchObject({
+      slug: 'guided-track-seated-row',
+      aliases: 'Guided Track Seated Row|Track Seated Row|Machine Track Row',
+      muscleGroup: 'back',
+      secondaryMuscles: 'biceps',
+      equipment: 'machine',
+      equipmentDetail: 'Máquina guiada',
+      status: 'novo',
+    });
+    expect(rowByName.get('Supino reto no trilho')).toMatchObject({
+      slug: 'guided-track-bench-press',
+      aliases: 'Guided Track Bench Press|Track Bench Press',
+      muscleGroup: 'chest',
+      secondaryMuscles: 'triceps',
+      equipment: 'smith_machine',
+      equipmentDetail: 'Smith',
+      status: 'novo',
+    });
+  });
+
   it('uses common Brazilian gym names and avoids default modifiers in the draft names', () => {
     const { rows } = parseDraftCsv(fs.readFileSync(draftPath, 'utf8'));
     const names = rows.map((row) => row.name);

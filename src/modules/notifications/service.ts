@@ -15,6 +15,7 @@ const REST_BODY = 'Volte para a próxima série no Frogs.';
 
 let responseListener: Notifications.EventSubscription | null = null;
 let initialized = false;
+let latestRestTimerEndedNotificationId: string | null = null;
 
 const normalizeReminderDays = (value: unknown) => {
   if (!Array.isArray(value)) {
@@ -263,6 +264,20 @@ export const scheduleRestTimerNotification = async (
   return identifier;
 };
 
+export const dismissLatestRestTimerEndedNotification = async () => {
+  const identifier = latestRestTimerEndedNotificationId;
+  if (!identifier) {
+    return;
+  }
+
+  latestRestTimerEndedNotificationId = null;
+  try {
+    await Notifications.dismissNotificationAsync(identifier);
+  } catch {
+    // Best-effort cleanup: stale delivered notifications must not block the next rest alert.
+  }
+};
+
 export const sendRestTimerEndedNotification = async (
   target: NotificationTarget = { routeKey: 'workoutStart' },
 ) => {
@@ -277,10 +292,15 @@ export const sendRestTimerEndedNotification = async (
     return null;
   }
 
-  return Notifications.scheduleNotificationAsync({
+  await dismissLatestRestTimerEndedNotification();
+
+  const identifier = await Notifications.scheduleNotificationAsync({
     content: createRestTimerContent(target),
     trigger: null,
   });
+
+  latestRestTimerEndedNotificationId = identifier;
+  return identifier;
 };
 
 export const cancelScheduledNotification = async (identifier: string | null | undefined) => {

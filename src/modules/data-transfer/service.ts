@@ -36,6 +36,7 @@ import { createId } from '@/src/shared/utils/id';
 import { nowIso } from '@/src/shared/utils/date';
 import { refreshAnalyticsCaches } from '@/src/modules/progress/service';
 import { clearAllWorkoutMediaFiles } from '@/src/modules/media/service';
+import { rebuildCompletedWorkoutDerivedData } from '@/src/modules/workouts/service';
 import { equipmentOptions, modalityOptions, muscleGroups } from '@/src/modules/exercises/constants';
 import { getExerciseById, saveCustomExercise } from '@/src/modules/exercises/service';
 import {
@@ -486,6 +487,15 @@ const recomputeWorkoutTotals = (workoutIds: string[]) => {
       workoutId,
     );
   });
+};
+
+const refreshImportedWorkoutDerivedData = (workoutIds: string[]) => {
+  if (workoutIds.length > 0) {
+    rebuildCompletedWorkoutDerivedData();
+    return;
+  }
+
+  refreshAnalyticsCaches();
 };
 
 type WorkoutCsvExportOptions = {
@@ -1828,7 +1838,7 @@ const insertWorkoutCsvRows = (
   });
 
   recomputeWorkoutTotals(importedWorkoutIds);
-  refreshAnalyticsCaches();
+  refreshImportedWorkoutDerivedData(importedWorkoutIds);
   const reviewSummary: ImportReviewSummary | undefined = options.reviewExercises
     ? {
         insertedCount: result.insertedCount,
@@ -2279,7 +2289,7 @@ export const replaceImportExercise = (importJobId: string, groupKey: string, exe
     updateImportJob(importJobId, 'pending_review', nextSummary);
   });
 
-  refreshAnalyticsCaches();
+  refreshImportedWorkoutDerivedData(summary.workoutIds);
   return getImportReview(importJobId) ?? toImportReview(getImportJobRow(importJobId)!, nextSummary);
 };
 
@@ -2303,7 +2313,7 @@ export const updateImportedExercise = (
     updateImportJob(importJobId, 'pending_review', nextSummary);
   });
 
-  refreshAnalyticsCaches();
+  refreshImportedWorkoutDerivedData(summary.workoutIds);
   return getImportReview(importJobId) ?? toImportReview(getImportJobRow(importJobId)!, nextSummary);
 };
 
@@ -2332,7 +2342,7 @@ export const saveImportReview = (
     updateImportJob(importJobId, 'success', summary);
   });
 
-  refreshAnalyticsCaches();
+  refreshImportedWorkoutDerivedData(summary.workoutIds);
   return importResultFromReview(row, summary, 'success');
 };
 
@@ -2372,7 +2382,7 @@ export const discardImport = (importJobId: string) => {
     updateImportJob(importJobId, 'discarded', summary);
   });
 
-  refreshAnalyticsCaches();
+  refreshImportedWorkoutDerivedData(summary.workoutIds);
   return importResultFromReview(row, summary, 'discarded');
 };
 
@@ -2572,7 +2582,7 @@ const insertHevyCsvRows = (rows: Record<string, string>[], fileName: string, che
   });
 
   recomputeWorkoutTotals(importedWorkoutIds);
-  refreshAnalyticsCaches();
+  refreshImportedWorkoutDerivedData(importedWorkoutIds);
   const reviewSummary: ImportReviewSummary = {
     insertedCount: result.insertedCount,
     skippedCount: result.skippedCount,

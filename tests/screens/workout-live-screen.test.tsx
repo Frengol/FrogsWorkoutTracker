@@ -20,6 +20,7 @@ jest.mock('@/src/modules/identity/service', () => ({
 
 jest.mock('@/src/modules/notifications/service', () => ({
   cancelScheduledNotification: jest.fn(() => Promise.resolve()),
+  dismissLatestRestTimerEndedNotification: jest.fn(() => Promise.resolve()),
   scheduleRestTimerNotification: jest.fn(() => Promise.resolve('notification-1')),
   sendPrNotification: jest.fn(() => Promise.resolve()),
 }));

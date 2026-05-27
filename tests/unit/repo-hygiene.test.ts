@@ -141,13 +141,13 @@ describe('repo hygiene', () => {
     };
     const buildGradle = readRepoFile('android/app/build.gradle');
 
-    expect(packageJson.version).toBe('0.1.4-beta');
-    expect(packageLockJson.version).toBe('0.1.4-beta');
-    expect(packageLockJson.packages?.['']?.version).toBe('0.1.4-beta');
-    expect(appJson.expo?.version).toBe('0.1.4-beta');
-    expect(appJson.expo?.android?.versionCode).toBe(5);
-    expect(buildGradle).toContain('versionCode 5');
-    expect(buildGradle).toContain('versionName "0.1.4-beta"');
+    expect(packageJson.version).toBe('0.1.5-beta');
+    expect(packageLockJson.version).toBe('0.1.5-beta');
+    expect(packageLockJson.packages?.['']?.version).toBe('0.1.5-beta');
+    expect(appJson.expo?.version).toBe('0.1.5-beta');
+    expect(appJson.expo?.android?.versionCode).toBe(6);
+    expect(buildGradle).toContain('versionCode 6');
+    expect(buildGradle).toContain('versionName "0.1.5-beta"');
     expect(buildGradle).not.toContain('versionName "1.0.0"');
   });
 

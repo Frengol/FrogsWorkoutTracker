@@ -4104,5 +4104,112 @@
     "equipment": "machine",
     "modality": "strength",
     "instructions": "Mantenha a coluna estável, puxe com controle e registre a melhor série sem perder a postura."
+  },
+  {
+    "slug": "seated-hip-abduction-machine",
+    "name": "Cadeira abdutora",
+    "aliases": [
+      "Seated Hip Abductor Machine",
+      "Hip Abductor Machine"
+    ],
+    "muscleGroup": "glutes",
+    "secondaryMuscles": [
+      "hamstrings"
+    ],
+    "equipment": "machine",
+    "modality": "strength",
+    "instructions": "Estabilize o tronco, conduza o movimento pelo quadril e registre carga e repetições."
+  },
+  {
+    "slug": "seated-hip-adduction-machine",
+    "name": "Cadeira adutora",
+    "aliases": [
+      "Seated Hip Adductor Machine",
+      "Hip Adductor Machine",
+      "Machine Hip Adduction"
+    ],
+    "muscleGroup": "glutes",
+    "secondaryMuscles": [
+      "quads"
+    ],
+    "equipment": "machine",
+    "modality": "strength",
+    "instructions": "Estabilize o tronco, conduza o movimento pelo quadril e registre carga e repetições."
+  },
+  {
+    "slug": "plate-loaded-hip-abduction",
+    "name": "Abdutora articulada",
+    "aliases": [
+      "Plate-Loaded Hip Abductor",
+      "Lever Hip Abduction"
+    ],
+    "muscleGroup": "glutes",
+    "secondaryMuscles": [
+      "hamstrings"
+    ],
+    "equipment": "machine",
+    "modality": "strength",
+    "instructions": "Estabilize o tronco, conduza o movimento pelo quadril e registre carga e repetições."
+  },
+  {
+    "slug": "plate-loaded-hip-adduction",
+    "name": "Adutora articulada",
+    "aliases": [
+      "Plate-Loaded Hip Adductor",
+      "Lever Hip Adduction"
+    ],
+    "muscleGroup": "glutes",
+    "secondaryMuscles": [
+      "quads"
+    ],
+    "equipment": "machine",
+    "modality": "strength",
+    "instructions": "Estabilize o tronco, conduza o movimento pelo quadril e registre carga e repetições."
+  },
+  {
+    "slug": "plate-loaded-lat-pulldown",
+    "name": "Puxada alta articulada",
+    "aliases": [
+      "Plate-Loaded Lat Pulldown",
+      "Lever Lat Pulldown"
+    ],
+    "muscleGroup": "back",
+    "secondaryMuscles": [
+      "biceps"
+    ],
+    "equipment": "machine",
+    "modality": "strength",
+    "instructions": "Mantenha a coluna estável, puxe com controle e registre a melhor série sem perder a postura."
+  },
+  {
+    "slug": "guided-track-seated-row",
+    "name": "Remada baixa no trilho",
+    "aliases": [
+      "Guided Track Seated Row",
+      "Track Seated Row",
+      "Machine Track Row"
+    ],
+    "muscleGroup": "back",
+    "secondaryMuscles": [
+      "biceps"
+    ],
+    "equipment": "machine",
+    "modality": "strength",
+    "instructions": "Mantenha a coluna estável, puxe com controle e registre a melhor série sem perder a postura."
+  },
+  {
+    "slug": "guided-track-bench-press",
+    "name": "Supino reto no trilho",
+    "aliases": [
+      "Guided Track Bench Press",
+      "Track Bench Press"
+    ],
+    "muscleGroup": "chest",
+    "secondaryMuscles": [
+      "triceps"
+    ],
+    "equipment": "smith_machine",
+    "modality": "strength",
+    "instructions": "Controle a descida, mantenha as escápulas firmes e registre carga e repetições com consistência."
   }
 ]

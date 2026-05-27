@@ -1,5 +1,6 @@
 import {
   cancelScheduledNotification,
+  dismissLatestRestTimerEndedNotification,
   sendRestTimerEndedNotification,
 } from '@/src/modules/notifications/service';
 import { NotificationTarget } from '@/src/shared/navigation/routes';
@@ -66,6 +67,7 @@ export const acknowledgeExpiredRestVisual = async ({ clearVisual = false }: { cl
 
   useWorkoutUiStore.getState().markRestRecoveryNotified(restInstanceKey);
   await cancelScheduledNotification(restNotificationId).catch(() => undefined);
+  await dismissLatestRestTimerEndedNotification();
 
   if (useWorkoutUiStore.getState().restInstanceKey !== restInstanceKey) {
     return true;

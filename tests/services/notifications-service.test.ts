@@ -120,6 +120,70 @@ describe('notifications service', () => {
     expect(notifications.__getScheduledRequests()).toHaveLength(0);
   });
 
+  it('keeps only the latest delivered rest-ended notification', async () => {
+    (getNotificationPreferences as jest.Mock).mockReturnValue({
+      rest_timer_enabled: 1,
+      pr_enabled: 1,
+      reminders_enabled: 0,
+      reports_enabled: 1,
+      reminder_time_local: '19:00',
+      reminder_days_json: '[]',
+    });
+
+    const notifications = jest.requireMock('expo-notifications');
+
+    const firstId = await sendRestTimerEndedNotification({
+      routeKey: 'workoutLive',
+      params: { workoutId: 'first-workout' },
+    });
+    const secondId = await sendRestTimerEndedNotification({
+      routeKey: 'workoutLive',
+      params: { workoutId: 'second-workout' },
+    });
+
+    expect(firstId).toBe('notification-1');
+    expect(secondId).toBe('notification-2');
+    expect(notifications.dismissNotificationAsync).toHaveBeenCalledTimes(1);
+    expect(notifications.dismissNotificationAsync).toHaveBeenCalledWith('notification-1');
+    expect(notifications.cancelAllScheduledNotificationsAsync).not.toHaveBeenCalled();
+    expect(notifications.__getScheduledRequests()).toEqual([
+      expect.objectContaining({
+        identifier: 'notification-2',
+        content: expect.objectContaining({
+          title: 'Descanso encerrado',
+          data: expect.objectContaining({
+            target: JSON.stringify({ routeKey: 'workoutLive', params: { workoutId: 'second-workout' } }),
+          }),
+        }),
+      }),
+    ]);
+  });
+
+  it('does not block the next rest-ended notification when dismissing the previous one fails', async () => {
+    (getNotificationPreferences as jest.Mock).mockReturnValue({
+      rest_timer_enabled: 1,
+      pr_enabled: 1,
+      reminders_enabled: 0,
+      reports_enabled: 1,
+      reminder_time_local: '19:00',
+      reminder_days_json: '[]',
+    });
+
+    const notifications = jest.requireMock('expo-notifications');
+
+    const firstId = await sendRestTimerEndedNotification();
+    notifications.__failNextDismiss();
+    const secondId = await sendRestTimerEndedNotification();
+
+    expect(firstId).toBe('notification-1');
+    expect(secondId).toBe('notification-2');
+    expect(notifications.dismissNotificationAsync).toHaveBeenCalledWith('notification-1');
+    expect(notifications.__getScheduledRequests()).toEqual([
+      expect.objectContaining({ identifier: 'notification-1' }),
+      expect.objectContaining({ identifier: 'notification-2' }),
+    ]);
+  });
+
   it('respects notification toggles and deep-links responses', async () => {
     (getNotificationPreferences as jest.Mock).mockReturnValue({
       rest_timer_enabled: 1,

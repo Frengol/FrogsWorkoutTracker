@@ -39,6 +39,7 @@ import {
   listCompletedWorkoutHistoryIds,
   listCompletedWorkoutsHistory,
   listWorkoutPrs,
+  rebuildCompletedWorkoutDerivedData,
   removeSetFromWorkoutExercise,
   reorderWorkoutExercises,
   replaceWorkoutExerciseExercise,
@@ -1518,6 +1519,40 @@ describe('workouts service', () => {
     ).toBe(false);
   });
 
+  it('uses imported workout records as the baseline before announcing new live PRs', () => {
+    (database.getFirstSync as jest.Mock)
+      .mockReturnValueOnce({
+        id: 'set-import-lower',
+        workout_exercise_id: 'workout-exercise-imported-baseline',
+        reps: 8,
+        weight_kg: 50,
+        duration_seconds: null,
+        distance_meters: null,
+      })
+      .mockReturnValueOnce({
+        id: 'workout-exercise-imported-baseline',
+        exercise_id: 'exercise-imported-baseline',
+        workout_id: 'workout-live-after-import',
+        rest_seconds: 90,
+      })
+      .mockReturnValueOnce({ value: 50 })
+      .mockReturnValueOnce({ value: 50 * (1 + 10 / 30) })
+      .mockReturnValueOnce({ value: 10 })
+      .mockReturnValueOnce({ value: 500 })
+      .mockReturnValueOnce({
+        title: 'Treino ao vivo',
+        started_at: '2026-03-25T10:00:00.000Z',
+        exercises_count: 1,
+        completed_sets: 1,
+      })
+      .mockReturnValueOnce(null);
+
+    expect(completeSetEntry('set-import-lower')).toEqual({ restSeconds: 90, prMessage: null });
+    expect(
+      (database.runSync as jest.Mock).mock.calls.some(([sql]) => String(sql).includes('INSERT INTO pr_records')),
+    ).toBe(false);
+  });
+
   it('returns a generic PR message when the exercise name is unavailable', () => {
     (database.getFirstSync as jest.Mock)
       .mockReturnValueOnce({
@@ -1983,6 +2018,62 @@ describe('workouts service', () => {
     expect(Number(workoutUpdateCall?.[3] ?? 0)).toBeGreaterThan(600);
   });
 
+  it('rebuilds record baselines from final corrected values when finishing an in-progress workout', () => {
+    (database.getFirstSync as jest.Mock).mockReset().mockReturnValueOnce({
+      status: 'in_progress',
+      total_volume: 400,
+      total_reps: 8,
+      total_distance_meters: 0,
+      total_cardio_duration_seconds: 0,
+      started_at: '2026-03-25T10:00:00.000Z',
+    });
+    (database.getAllSync as jest.Mock)
+      .mockReset()
+      .mockReturnValueOnce([
+        {
+          set_entry_id: 'set-corrected',
+          exercise_id: 'exercise-1',
+          workout_id: 'workout-1',
+          weight_kg: 50,
+          reps: 8,
+          duration_seconds: null,
+          distance_meters: null,
+          achieved_at: '2026-03-25T10:30:00.000Z',
+        },
+      ])
+      .mockReturnValueOnce([
+        {
+          exercise_id: 'exercise-1',
+          workouts_count: 1,
+          sets_count: 1,
+          total_volume: 400,
+          total_reps: 8,
+          best_weight: 50,
+          best_estimated_1rm: 63.33333333333333,
+        },
+      ]);
+    (database.runSync as jest.Mock).mockReset();
+
+    finishWorkout('workout-1');
+
+    const prInsertCalls = (database.runSync as jest.Mock).mock.calls.filter(([sql]) =>
+      String(sql).includes('INSERT INTO pr_records'),
+    );
+
+    expect(database.runSync).toHaveBeenCalledWith('DELETE FROM pr_records');
+    expect(database.runSync).toHaveBeenCalledWith('DELETE FROM exercise_history_snapshots');
+    expect(prInsertCalls.map((call) => [call[14], call[15], call[16]])).toEqual(
+      expect.arrayContaining([
+        ['pr', 'heaviest_weight', 50],
+        ['one_rm', 'estimated_1rm', 63.33333333333333],
+        ['pr', 'best_reps', 8],
+        ['pr', 'best_volume', 400],
+      ]),
+    );
+    expect(prInsertCalls.some((call) => call[16] === 100 || call[16] === 1000)).toBe(false);
+    expect(refreshAnalyticsCaches).toHaveBeenCalledTimes(1);
+  });
+
   it('refinalizes completed workouts with the current elapsed duration and rebuilds derived data', () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-03-25T10:22:00.000Z'));
     (database.getFirstSync as jest.Mock).mockReset().mockReturnValueOnce({
@@ -2013,6 +2104,58 @@ describe('workouts service', () => {
     expect(database.runSync).toHaveBeenCalledWith('DELETE FROM exercise_history_snapshots');
     expect(refreshAnalyticsCaches).toHaveBeenCalledTimes(1);
     jest.useRealTimers();
+  });
+
+  it('rebuilds PR records from completed imported workout sets', () => {
+    (database.getAllSync as jest.Mock)
+      .mockReturnValueOnce([
+        {
+          set_entry_id: 'set-import-baseline',
+          exercise_id: 'exercise-imported-baseline',
+          workout_id: 'workout-import-baseline',
+          weight_kg: 50,
+          reps: 10,
+          duration_seconds: null,
+          distance_meters: null,
+          achieved_at: '2026-03-20T12:00:00.000Z',
+        },
+        {
+          set_entry_id: 'set-import-lower',
+          exercise_id: 'exercise-imported-baseline',
+          workout_id: 'workout-import-lower',
+          weight_kg: 50,
+          reps: 8,
+          duration_seconds: null,
+          distance_meters: null,
+          achieved_at: '2026-03-21T12:00:00.000Z',
+        },
+      ])
+      .mockReturnValueOnce([]);
+    (database.getFirstSync as jest.Mock).mockReturnValue(null);
+    (database.runSync as jest.Mock).mockReset();
+
+    rebuildCompletedWorkoutDerivedData();
+
+    const recordInserts = (database.runSync as jest.Mock).mock.calls.filter(([sql]) =>
+      String(sql).includes('INSERT INTO pr_records'),
+    );
+    expect(recordInserts).toEqual(
+      expect.arrayContaining([
+        expect.arrayContaining(['exercise-imported-baseline', 'workout-import-baseline', 'set-import-baseline', 'pr', 'heaviest_weight', 50]),
+        expect.arrayContaining([
+          'exercise-imported-baseline',
+          'workout-import-baseline',
+          'set-import-baseline',
+          'one_rm',
+          'estimated_1rm',
+          50 * (1 + 10 / 30),
+        ]),
+        expect.arrayContaining(['exercise-imported-baseline', 'workout-import-baseline', 'set-import-baseline', 'pr', 'best_reps', 10]),
+        expect.arrayContaining(['exercise-imported-baseline', 'workout-import-baseline', 'set-import-baseline', 'pr', 'best_volume', 500]),
+      ]),
+    );
+    expect(recordInserts).toHaveLength(4);
+    expect(refreshAnalyticsCaches).toHaveBeenCalledTimes(1);
   });
 
   it('lists completed workout history ordered by session with exercise summaries', () => {

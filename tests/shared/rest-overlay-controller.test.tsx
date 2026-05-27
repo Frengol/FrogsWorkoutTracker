@@ -16,6 +16,7 @@ jest.mock('@/src/shared/config/app-bootstrap', () => ({
 
 jest.mock('@/src/modules/notifications/service', () => ({
   cancelScheduledNotification: jest.fn(() => Promise.resolve()),
+  dismissLatestRestTimerEndedNotification: jest.fn(() => Promise.resolve()),
   sendRestTimerEndedNotification: jest.fn(() => Promise.resolve('notification-recovery')),
 }));
 
@@ -49,7 +50,11 @@ jest.mock('@/src/modules/rest-overlay/service', () => ({
 import { router, usePathname } from 'expo-router';
 
 import { getIdentitySnapshot } from '@/src/modules/identity/service';
-import { cancelScheduledNotification, sendRestTimerEndedNotification } from '@/src/modules/notifications/service';
+import {
+  cancelScheduledNotification,
+  dismissLatestRestTimerEndedNotification,
+  sendRestTimerEndedNotification,
+} from '@/src/modules/notifications/service';
 import {
   hideRestOverlay,
   showRestOverlay,
@@ -237,6 +242,7 @@ describe('RestOverlayController', () => {
     );
     expect(sendRestTimerEndedNotification).not.toHaveBeenCalled();
     await waitFor(() => expect(cancelScheduledNotification).toHaveBeenCalledWith('notif-2'));
+    expect(dismissLatestRestTimerEndedNotification).toHaveBeenCalledTimes(1);
     expect(useWorkoutUiStore.getState().restEndsAt).toEqual(expect.any(Number));
     expect(useWorkoutUiStore.getState().restFinishedAt).toEqual(expect.any(Number));
 

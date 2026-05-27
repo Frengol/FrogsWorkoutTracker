@@ -17,8 +17,14 @@ jest.mock('@/src/modules/identity/service', () => ({
   })),
 }));
 
+jest.mock('@/src/shared/diagnostics/service', () => ({
+  recordDiagnosticAction: jest.fn(),
+  recordDiagnosticEvent: jest.fn(),
+}));
+
 jest.mock('@/src/modules/notifications/service', () => ({
   cancelScheduledNotification: jest.fn(() => Promise.resolve()),
+  dismissLatestRestTimerEndedNotification: jest.fn(() => Promise.resolve()),
   scheduleRestTimerNotification: jest.fn(() => Promise.resolve('notification-1')),
   sendRestTimerEndedNotification: jest.fn(() => Promise.resolve('notification-recovery')),
   sendPrNotification: jest.fn(() => Promise.resolve()),
@@ -72,6 +78,7 @@ import {
   sendPrNotification,
 } from '@/src/modules/notifications/service';
 import { routes } from '@/src/shared/navigation/routes';
+import { recordDiagnosticAction } from '@/src/shared/diagnostics/service';
 import { useWorkoutUiStore } from '@/src/store/use-workout-ui-store';
 import { act, fireEvent, renderScreen, waitFor } from '@/tests/utils/render';
 
@@ -311,6 +318,40 @@ describe('LiveWorkoutScreen phase 2', () => {
     });
   });
 
+  it('shows PR feedback as a neutral floating toast without changing list padding', async () => {
+    (completeSetEntry as jest.Mock).mockReturnValue({
+      restSeconds: 0,
+      prMessage: 'Supino reto: novo PR de peso',
+    });
+
+    const screen = renderScreen(<LiveWorkoutScreen />);
+    const list = screen.getByTestId('list-workout-live-exercises');
+    const basePadding = StyleSheet.flatten(list.props.contentContainerStyle).paddingBottom;
+
+    fireEvent.press(screen.getByTestId('btn-workout-live-complete-set-set-2'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('card-workout-live-pr-feedback')).toBeTruthy();
+      expect(screen.getByText('Parabéns pelo novo recorde!')).toBeTruthy();
+      expect(screen.getByText('Supino reto: novo PR de peso')).toBeTruthy();
+    });
+
+    const feedback = screen.getByTestId('card-workout-live-pr-feedback');
+    expect(feedback.props.pointerEvents).toBe('none');
+    expect(StyleSheet.flatten(feedback.props.style)).toEqual(
+      expect.objectContaining({
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+      }),
+    );
+    expect(StyleSheet.flatten(list.props.contentContainerStyle).paddingBottom).toBe(basePadding);
+    expect(list.props.scrollToOffset).not.toHaveBeenCalled();
+    expect(list.props.scrollToIndex).not.toHaveBeenCalled();
+    expect(list.props.scrollToEnd).not.toHaveBeenCalled();
+  });
+
   it('preserves the current list position when completing a set with PR and rest', async () => {
     (completeSetEntry as jest.Mock).mockReturnValue({
       restSeconds: 45,
@@ -335,6 +376,79 @@ describe('LiveWorkoutScreen phase 2', () => {
     expect(list.props.scrollToIndex).not.toHaveBeenCalled();
     expect(list.props.scrollToEnd).not.toHaveBeenCalled();
     expect(StyleSheet.flatten(list.props.contentContainerStyle).paddingBottom).toBeGreaterThan(basePadding);
+  });
+
+  it('keeps the active rest layout stable when a second PR starts a new rest', async () => {
+    useWorkoutUiStore.getState().startRest(60, 'notification-active', 'set-1', 'workout-1');
+    (completeSetEntry as jest.Mock).mockReturnValue({
+      restSeconds: 45,
+      prMessage: 'Supino reto: novo PR de peso',
+    });
+
+    const screen = renderScreen(<LiveWorkoutScreen />);
+    const list = screen.getByTestId('list-workout-live-exercises');
+    const activeRestPadding = StyleSheet.flatten(list.props.contentContainerStyle).paddingBottom;
+
+    act(() => {
+      list.props.onScrollOffsetChange(480);
+    });
+    fireEvent.press(screen.getByTestId('btn-workout-live-complete-set-set-2'));
+
+    await waitFor(() => expect(screen.getByTestId('card-workout-live-pr-feedback')).toBeTruthy());
+
+    expect(list.props.scrollToOffset).not.toHaveBeenCalled();
+    expect(list.props.scrollToIndex).not.toHaveBeenCalled();
+    expect(list.props.scrollToEnd).not.toHaveBeenCalled();
+    expect(StyleSheet.flatten(list.props.contentContainerStyle).paddingBottom).toBe(activeRestPadding);
+    expect(recordDiagnosticAction).toHaveBeenCalledWith(
+      'workout-live',
+      'pr-feedback-show',
+      expect.objectContaining({
+        hasActiveRest: true,
+        scrollOffset: 480,
+      }),
+    );
+  });
+
+  it('hides PR feedback during rest without re-rendering or scrolling the exercise list', async () => {
+    useWorkoutUiStore.getState().startRest(60, 'notification-active', 'set-1', 'workout-1');
+    (completeSetEntry as jest.Mock).mockReturnValue({
+      restSeconds: 45,
+      prMessage: 'Supino reto: novo PR de peso',
+    });
+    const draggableFlatList = jest.requireMock('react-native-draggable-flatlist');
+
+    const screen = renderScreen(<LiveWorkoutScreen />);
+    const list = screen.getByTestId('list-workout-live-exercises');
+    const activeRestPadding = StyleSheet.flatten(list.props.contentContainerStyle).paddingBottom;
+
+    act(() => {
+      list.props.onScrollOffsetChange(480);
+    });
+    fireEvent.press(screen.getByTestId('btn-workout-live-complete-set-set-2'));
+
+    await waitFor(() => expect(screen.getByTestId('card-workout-live-pr-feedback')).toBeTruthy());
+    draggableFlatList.__resetRenderCounts();
+
+    act(() => {
+      useWorkoutUiStore.getState().pushPrMessage(null);
+    });
+
+    await waitFor(() => expect(screen.queryByTestId('card-workout-live-pr-feedback')).toBeNull());
+
+    expect(draggableFlatList.__getRenderCount('list-workout-live-exercises')).toBe(0);
+    expect(list.props.scrollToOffset).not.toHaveBeenCalled();
+    expect(list.props.scrollToIndex).not.toHaveBeenCalled();
+    expect(list.props.scrollToEnd).not.toHaveBeenCalled();
+    expect(StyleSheet.flatten(list.props.contentContainerStyle).paddingBottom).toBe(activeRestPadding);
+    expect(recordDiagnosticAction).toHaveBeenCalledWith(
+      'workout-live',
+      'pr-feedback-hide',
+      expect.objectContaining({
+        hasActiveRest: true,
+        scrollOffset: 480,
+      }),
+    );
   });
 
   it('cancels the previous rest notification when a new set starts another rest', async () => {
@@ -787,6 +901,30 @@ describe('LiveWorkoutScreen phase 2', () => {
     expect((updateSetEntry as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
       (completeSetEntry as jest.Mock).mock.invocationCallOrder[0],
     );
+  });
+
+  it('persists corrected completed set values before finishing the workout', async () => {
+    const screen = renderScreen(<LiveWorkoutScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-workout-live-complete-set-set-2'));
+    fireEvent.changeText(screen.getByTestId('input-workout-live-weight-set-2'), '51');
+    fireEvent.changeText(screen.getByTestId('input-workout-live-reps-set-2'), '9');
+    fireEvent.press(screen.getByTestId('btn-workout-live-finish'));
+
+    await waitFor(() => expect(finishWorkout).toHaveBeenCalledWith('workout-1'));
+    expect(updateSetEntry).toHaveBeenCalledWith({ setId: 'set-2', field: 'weight_kg', value: 51 });
+    expect(updateSetEntry).toHaveBeenCalledWith({ setId: 'set-2', field: 'reps', value: 9 });
+    const lastWeightUpdateOrder = [...(updateSetEntry as jest.Mock).mock.calls]
+      .map((call, index) => ({ call, order: (updateSetEntry as jest.Mock).mock.invocationCallOrder[index] }))
+      .filter(({ call }) => call[0]?.setId === 'set-2' && call[0]?.field === 'weight_kg')
+      .at(-1)?.order;
+    const lastRepsUpdateOrder = [...(updateSetEntry as jest.Mock).mock.calls]
+      .map((call, index) => ({ call, order: (updateSetEntry as jest.Mock).mock.invocationCallOrder[index] }))
+      .filter(({ call }) => call[0]?.setId === 'set-2' && call[0]?.field === 'reps')
+      .at(-1)?.order;
+
+    expect(lastWeightUpdateOrder).toBeLessThan((finishWorkout as jest.Mock).mock.invocationCallOrder[0]);
+    expect(lastRepsUpdateOrder).toBeLessThan((finishWorkout as jest.Mock).mock.invocationCallOrder[0]);
   });
 
   it('keeps cardio drafts persisted while the user types without forcing a reload', () => {

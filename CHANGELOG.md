@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.5-beta - Correções em treino ao vivo, recordes e biblioteca
+
+- Biblioteca ampliada com mais 7 exercícios.
+- Limpeza automática de notificações antigas de descanso encerrado durante o treino ao vivo.
+- Correção do salto de tela ao completar uma série com PR durante um descanso ativo.
+- Melhoria na lógica de recordes para considerar treinos importados como baseline antes de novos PRs.
+
 ## v0.1.4-beta - Melhorias em descanso, notificações e histórico
 
 - Recuperação do descanso encerrado ao voltar ao app/desbloquear o celular, com overlay final e menos risco de notificações duplicadas.

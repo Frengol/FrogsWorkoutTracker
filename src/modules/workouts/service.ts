@@ -1886,7 +1886,7 @@ const rebuildExerciseHistorySnapshots = () => {
   });
 };
 
-const rebuildCompletedWorkoutDerivedData = () => {
+export const rebuildCompletedWorkoutDerivedData = () => {
   database.execSync('BEGIN');
 
   try {
@@ -2415,7 +2415,7 @@ export const saveCompletedWorkoutHistoryEdit = (workoutId: string, draft: Comple
 export const finishWorkout = (workoutId: string) => {
   const previousStatus = recalculateWorkoutAggregates(workoutId, 'completed');
   database.runSync('DELETE FROM workout_draft_snapshots WHERE workout_id = ?', workoutId);
-  if (previousStatus === 'completed') {
+  if (previousStatus) {
     rebuildCompletedWorkoutDerivedData();
   } else {
     updateSnapshots(workoutId);

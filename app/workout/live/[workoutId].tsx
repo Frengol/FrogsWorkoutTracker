@@ -75,6 +75,7 @@ import { acknowledgeExpiredRestVisual, markExpiredRestIfNeeded } from '@/src/mod
 
 const liveSetTypeCycle = ['warmup', 'normal', 'failure'] as const;
 const REST_TIMER_LIST_GUARD_HEIGHT = 260;
+const PR_FEEDBACK_TIMEOUT_MS = 10000;
 
 const normalizeDecimalInput = (value: string) => {
   const normalized = value.replace(',', '.').replace(/[^0-9.]/g, '');
@@ -99,8 +100,58 @@ type CardioInputDraft = {
   elevationInput: string;
 };
 type RestScheduleDisposition = 'cancel' | 'ignore';
+type PrFeedbackDiagnosticDetail = {
+  scrollOffset: number;
+  hasActiveRest: boolean;
+};
 
 const isVisibleAppState = (state: AppStateStatus | null | undefined) => state !== 'background' && state !== 'inactive';
+
+const PrFeedbackToast = ({
+  getDiagnosticDetail,
+}: {
+  getDiagnosticDetail: () => PrFeedbackDiagnosticDetail;
+}) => {
+  const latestPrMessage = useWorkoutUiStore((state) => state.latestPrMessage);
+  const pushPrMessage = useWorkoutUiStore((state) => state.pushPrMessage);
+  const previousMessageRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!latestPrMessage) {
+      return;
+    }
+
+    recordDiagnosticAction('workout-live', 'pr-feedback-show', getDiagnosticDetail());
+    const timeout = setTimeout(() => {
+      pushPrMessage(null);
+    }, PR_FEEDBACK_TIMEOUT_MS);
+
+    return () => {
+      clearTimeout(timeout);
+    };
+  }, [getDiagnosticDetail, latestPrMessage, pushPrMessage]);
+
+  useEffect(() => {
+    if (previousMessageRef.current && !latestPrMessage) {
+      recordDiagnosticAction('workout-live', 'pr-feedback-hide', getDiagnosticDetail());
+    }
+
+    previousMessageRef.current = latestPrMessage;
+  }, [getDiagnosticDetail, latestPrMessage]);
+
+  if (!latestPrMessage) {
+    return null;
+  }
+
+  return (
+    <View pointerEvents="none" style={styles.prFeedbackOverlay} testID="card-workout-live-pr-feedback">
+      <Card style={styles.prBanner}>
+        <Text style={styles.prTitle}>Parabéns pelo novo recorde!</Text>
+        <Text style={styles.prSubtitle}>{latestPrMessage}</Text>
+      </Card>
+    </View>
+  );
+};
 
 const createEmptyCardioInputDraft = (): CardioInputDraft => ({
   durationInput: '',
@@ -213,19 +264,17 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
   const workoutNoteInputRef = useRef(workoutNoteInput);
   const cardioInputsRef = useRef(cardioInputs);
   const flushLiveInputsRef = useRef<(targetSetId?: string) => void>(() => undefined);
+  const listScrollOffsetRef = useRef(0);
   const restScheduleGenerationRef = useRef(0);
   const staleRestScheduleDispositionsRef = useRef(new Map<number, RestScheduleDisposition>());
   const [, setTick] = useState(Date.now());
   const [keepAwakeEnabled, setKeepAwakeEnabled] = useState(() => getIdentitySnapshot().preferences?.keepAwake ?? true);
-  const {
-    latestPrMessage,
-    pushPrMessage,
-    restEndsAt,
-    restFinishedAt,
-    startRest,
-    setRestNotificationId,
-    clearRest,
-  } = useWorkoutUiStore();
+  const pushPrMessage = useWorkoutUiStore((state) => state.pushPrMessage);
+  const restEndsAt = useWorkoutUiStore((state) => state.restEndsAt);
+  const restFinishedAt = useWorkoutUiStore((state) => state.restFinishedAt);
+  const startRest = useWorkoutUiStore((state) => state.startRest);
+  const setRestNotificationId = useWorkoutUiStore((state) => state.setRestNotificationId);
+  const clearRest = useWorkoutUiStore((state) => state.clearRest);
   const keepAwakeTag = useMemo(() => `live-workout-${workoutId}`, [workoutId]);
   const remainingRest = restEndsAt ? Math.max(0, Math.ceil((restEndsAt - Date.now()) / 1000)) : 0;
   const isRestFinished = Boolean(restEndsAt && restFinishedAt);
@@ -248,6 +297,20 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
     bottomOverlayHeight: restListGuard,
     screenName: 'workout-live',
   });
+  const handleExerciseListScrollOffset = useCallback(
+    (offset: number) => {
+      listScrollOffsetRef.current = offset;
+      handleListScrollOffset(offset);
+    },
+    [handleListScrollOffset],
+  );
+  const getPrFeedbackDiagnosticDetail = useCallback(
+    () => ({
+      scrollOffset: listScrollOffsetRef.current,
+      hasActiveRest: Boolean(useWorkoutUiStore.getState().restEndsAt),
+    }),
+    [],
+  );
   const exercisePickerKeyboardStyles = getKeyboardAwareBottomSheetStyles({
     keyboardHeight,
     viewportHeight,
@@ -403,20 +466,6 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
       clearTimeout(timeout);
     };
   }, [isAppActive, isRestFinished, restEndsAt]);
-
-  useEffect(() => {
-    if (!latestPrMessage) {
-      return;
-    }
-
-    const timeout = setTimeout(() => {
-      pushPrMessage(null);
-    }, 10000);
-
-    return () => {
-      clearTimeout(timeout);
-    };
-  }, [latestPrMessage, pushPrMessage]);
 
   useEffect(
     () => () => {
@@ -1096,93 +1145,90 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
         backTestID="btn-workout-live-back"
       />
 
-      {latestPrMessage ? (
-        <Card style={styles.prBanner} variant="spotlight">
-          <Text style={styles.prTitle}>Parabéns pelo novo recorde!</Text>
-          <Text style={styles.prSubtitle}>{latestPrMessage}</Text>
-        </Card>
-      ) : null}
-
-      <DraggableFlatList
-        activationDistance={18}
-        autoscrollThreshold={80}
-        containerStyle={styles.exerciseList}
-        contentContainerStyle={[styles.exerciseListContent, { paddingBottom: exerciseListBottomPadding }]}
-        data={model.exercises}
-        keyExtractor={(item) => item.workoutExercise.id}
-        keyboardDismissMode="on-drag"
-        keyboardShouldPersistTaps="handled"
-        onDragEnd={({ data }) => {
-          flushLiveInputs();
-          reorderWorkoutExercises(
-            workoutId,
-            data.map((entry) => entry.workoutExercise.id),
-          );
-          reload();
-        }}
-        onScrollOffsetChange={handleListScrollOffset}
-        ref={exerciseListRef}
-        renderItem={renderExerciseCard}
-        scrollEventThrottle={16}
-        testID="list-workout-live-exercises"
-        ListEmptyComponent={
-          <EmptyState
-            title="Adicione o primeiro exercício"
-            subtitle="Monte o treino com exercícios em sequência e registre cada série na tabela."
-            actionLabel="Adicionar exercício"
-            onAction={() => {
-              flushLiveInputs();
-              setExercisePickerMode({ kind: 'add' });
-            }}
-            testID="empty-workout-live-exercises"
-            actionTestID="btn-workout-live-open-picker-empty"
-          />
-        }
-        ListFooterComponent={
-          <View style={styles.footerContent}>
-            <SecondaryButton
-              label="Adicionar exercício"
-              onPress={() => {
+      <View style={styles.exerciseListFrame}>
+        <DraggableFlatList
+          activationDistance={18}
+          autoscrollThreshold={80}
+          containerStyle={styles.exerciseList}
+          contentContainerStyle={[styles.exerciseListContent, { paddingBottom: exerciseListBottomPadding }]}
+          data={model.exercises}
+          keyExtractor={(item) => item.workoutExercise.id}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          onDragEnd={({ data }) => {
+            flushLiveInputs();
+            reorderWorkoutExercises(
+              workoutId,
+              data.map((entry) => entry.workoutExercise.id),
+            );
+            reload();
+          }}
+          onScrollOffsetChange={handleExerciseListScrollOffset}
+          ref={exerciseListRef}
+          renderItem={renderExerciseCard}
+          scrollEventThrottle={16}
+          testID="list-workout-live-exercises"
+          ListEmptyComponent={
+            <EmptyState
+              title="Adicione o primeiro exercício"
+              subtitle="Monte o treino com exercícios em sequência e registre cada série na tabela."
+              actionLabel="Adicionar exercício"
+              onAction={() => {
                 flushLiveInputs();
                 setExercisePickerMode({ kind: 'add' });
               }}
-              testID="btn-workout-live-open-picker"
+              testID="empty-workout-live-exercises"
+              actionTestID="btn-workout-live-open-picker-empty"
             />
-
-            <Card variant="muted">
-              <Field
-                inputRef={registerFocusable('live-workout-note')}
-                label="Notas gerais do treino"
-                value={workoutNoteInput}
-                onChangeText={updateWorkoutNoteInput}
-                onFocus={() => revealFocusable('live-workout-note')}
-                onLayout={registerFocusableLayout('live-workout-note')}
-                placeholder="Como foi o treino? Algum ajuste geral?"
-                multiline
-              />
-            </Card>
-
-            <View style={styles.bottomRow}>
+          }
+          ListFooterComponent={
+            <View style={styles.footerContent}>
               <SecondaryButton
-                label="Descartar"
+                label="Adicionar exercício"
                 onPress={() => {
-                  confirmDiscardWorkout().catch(() => undefined);
+                  flushLiveInputs();
+                  setExercisePickerMode({ kind: 'add' });
                 }}
-                style={{ flex: 1 }}
-                testID="btn-workout-live-discard"
+                testID="btn-workout-live-open-picker"
               />
-              <PrimaryButton
-                label="Finalizar treino"
-                onPress={() => {
-                  handleFinishWorkout().catch(() => undefined);
-                }}
-                style={{ flex: 1 }}
-                testID="btn-workout-live-finish"
-              />
+
+              <Card variant="muted">
+                <Field
+                  inputRef={registerFocusable('live-workout-note')}
+                  label="Notas gerais do treino"
+                  value={workoutNoteInput}
+                  onChangeText={updateWorkoutNoteInput}
+                  onFocus={() => revealFocusable('live-workout-note')}
+                  onLayout={registerFocusableLayout('live-workout-note')}
+                  placeholder="Como foi o treino? Algum ajuste geral?"
+                  multiline
+                />
+              </Card>
+
+              <View style={styles.bottomRow}>
+                <SecondaryButton
+                  label="Descartar"
+                  onPress={() => {
+                    confirmDiscardWorkout().catch(() => undefined);
+                  }}
+                  style={{ flex: 1 }}
+                  testID="btn-workout-live-discard"
+                />
+                <PrimaryButton
+                  label="Finalizar treino"
+                  onPress={() => {
+                    handleFinishWorkout().catch(() => undefined);
+                  }}
+                  style={{ flex: 1 }}
+                  testID="btn-workout-live-finish"
+                />
+              </View>
             </View>
-          </View>
-        }
-      />
+          }
+        />
+
+        <PrFeedbackToast getDiagnosticDetail={getPrFeedbackDiagnosticDetail} />
+      </View>
 
       {isRestFinished ? (
         <Pressable
@@ -1281,9 +1327,21 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: spacing.lg,
   },
+  exerciseListFrame: {
+    flex: 1,
+    position: 'relative',
+  },
+  prFeedbackOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 20,
+    elevation: 20,
+  },
   prBanner: {
     backgroundColor: colors.surfaceElevated,
-    borderColor: colors.primary,
+    borderColor: colors.borderStrong,
   },
   prTitle: {
     fontFamily: typography.heading,
@@ -1292,7 +1350,7 @@ const styles = StyleSheet.create({
   },
   prSubtitle: {
     fontFamily: typography.body,
-    color: colors.accent,
+    color: colors.textMuted,
     fontSize: 14,
   },
   exerciseList: {

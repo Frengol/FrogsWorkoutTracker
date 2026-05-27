@@ -54,6 +54,10 @@ jest.mock('@/src/modules/progress/service', () => ({
   refreshAnalyticsCaches: jest.fn(),
 }));
 
+jest.mock('@/src/modules/workouts/service', () => ({
+  rebuildCompletedWorkoutDerivedData: jest.fn(),
+}));
+
 jest.mock('@/src/modules/media/service', () => ({
   clearAllWorkoutMediaFiles: jest.fn(async () => undefined),
 }));
@@ -121,6 +125,7 @@ import {
 } from '@/src/shared/db/database';
 import { clearAllWorkoutMediaFiles } from '@/src/modules/media/service';
 import { refreshAnalyticsCaches } from '@/src/modules/progress/service';
+import { rebuildCompletedWorkoutDerivedData } from '@/src/modules/workouts/service';
 import { toCsv } from '@/src/shared/utils/csv';
 
 let mockExistingSuccessfulImport: { id: string } | null = null;
@@ -3132,6 +3137,7 @@ describe('data transfer service', () => {
       '',
       '',
     );
+    expect(rebuildCompletedWorkoutDerivedData).toHaveBeenCalledTimes(1);
   });
 
   it('imports Hevy rows with localized months, distance, duration and supersets', () => {
@@ -3158,6 +3164,7 @@ describe('data transfer service', () => {
     const result = importCsvTextForTests(csv, 'hevy-alt.csv');
 
     expect(result).toEqual(expect.objectContaining({ status: 'pending_review', insertedCount: 3 }));
+    expect(rebuildCompletedWorkoutDerivedData).toHaveBeenCalledTimes(1);
     const localizedExerciseInsertCall = (database.runSync as jest.Mock).mock.calls.find(([sql]) =>
       String(sql).includes('INSERT INTO exercises'),
     );
@@ -3367,6 +3374,7 @@ describe('data transfer service', () => {
       'we-import-1',
       'we-import-2',
     );
+    expect(rebuildCompletedWorkoutDerivedData).toHaveBeenCalledTimes(1);
 
     updateImportedExercise('import-job-1', 'puxada-neutra', {
       name: 'Puxada neutra ajustada',
@@ -3388,6 +3396,7 @@ describe('data transfer service', () => {
       expect.any(String),
       'exercise-placeholder-1',
     );
+    expect(rebuildCompletedWorkoutDerivedData).toHaveBeenCalledTimes(2);
 
     saveImportReview('import-job-1', { allowUnresolved: false });
     expect(database.runSync).toHaveBeenCalledWith(
@@ -3397,6 +3406,7 @@ describe('data transfer service', () => {
       expect.any(String),
       'import-job-1',
     );
+    expect(rebuildCompletedWorkoutDerivedData).toHaveBeenCalledTimes(3);
 
     discardImport('import-job-1');
     expect(database.runSync).toHaveBeenCalledWith(
@@ -3418,6 +3428,7 @@ describe('data transfer service', () => {
       expect.any(String),
       'import-job-1',
     );
+    expect(rebuildCompletedWorkoutDerivedData).toHaveBeenCalledTimes(4);
   });
 
   it('saves matched review groups without requiring edits and removes temporary placeholders', () => {
@@ -4333,6 +4344,7 @@ describe('data transfer service', () => {
     );
     expect(summary.workoutIds).toEqual(['workout-import-review-1']);
     expect(summary.placeholderExerciseIds).toEqual(['exercise-import-review-1']);
+    expect(rebuildCompletedWorkoutDerivedData).toHaveBeenCalledTimes(1);
     expect(summary.exerciseGroups).toEqual([
       expect.objectContaining({
         importedName: 'Remada importada nova',
