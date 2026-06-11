@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { forwardRef, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -13,28 +13,15 @@ import {
 } from 'react-native';
 
 import { recordDiagnosticEvent } from '@/src/shared/diagnostics/service';
+import { useMeasuredFocusField } from '@/src/shared/design/measured-focus';
 
 const NUMERIC_INPUT_SCROLL_THRESHOLD = 12;
 
 type SeriesNumberInputProps = TextInputProps & {
   diagnosticScreen: string;
   diagnosticFieldId?: string;
-};
-
-const assignInputRef = (
-  ref: ((instance: TextInput | null) => void) | MutableRefObject<TextInput | null> | null | undefined,
-  node: TextInput | null,
-) => {
-  if (!ref) {
-    return;
-  }
-
-  if (typeof ref === 'function') {
-    ref(node);
-    return;
-  }
-
-  ref.current = node;
+  measuredFocusDisabled?: boolean;
+  measuredFocusId?: string;
 };
 
 export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
@@ -43,9 +30,13 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
       defaultValue,
       diagnosticFieldId,
       diagnosticScreen,
+      measuredFocusDisabled = false,
+      measuredFocusId,
       onBlur,
       onChangeText,
       onEndEditing,
+      onFocus,
+      onLayout,
       onTouchMove,
       onTouchStart,
       placeholder = '-',
@@ -64,6 +55,15 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
     const touchStartYRef = useRef<number | null>(null);
     const didRecordMoveThresholdRef = useRef(false);
     const fieldId = diagnosticFieldId ?? testID ?? 'series-number-input';
+    const measuredField = useMeasuredFocusField({
+      inputRef: ref,
+      measuredFocusDisabled,
+      measuredFocusId,
+      onBlur,
+      onFocus,
+      onLayout,
+      testID,
+    });
     const isControlled = value != null;
     const currentText = isControlled ? value ?? '' : uncontrolledText;
     const hasText = currentText.trim().length > 0;
@@ -165,9 +165,9 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
     const setInputRef = useCallback(
       (node: TextInput | null) => {
         inputRef.current = node;
-        assignInputRef(ref, node);
+        measuredField.ref(node);
       },
-      [ref],
+      [measuredField],
     );
 
     const activateEditing = () => {
@@ -196,14 +196,14 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
     };
 
     const handleBlur: NonNullable<TextInputProps['onBlur']> = (event) => {
-      onBlur?.(event);
+      measuredField.onBlur(event);
       setIsEditing(false);
     };
 
     return (
       <Pressable
         accessibilityLabel={props.accessibilityLabel}
-        onLayout={props.onLayout}
+        onLayout={measuredField.onLayout}
         onMoveShouldSetResponderCapture={() => false}
         onPress={isEditing ? undefined : activateEditing}
         onResponderTerminationRequest={() => true}
@@ -227,6 +227,7 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
             onBlur={handleBlur}
             onChangeText={handleChangeText}
             onEndEditing={handleEndEditing}
+            onFocus={measuredField.onFocus}
             onMoveShouldSetResponderCapture={() => false}
             onResponderTerminationRequest={() => true}
             onStartShouldSetResponderCapture={() => false}

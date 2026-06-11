@@ -41,6 +41,7 @@ describe('identity service', () => {
     (getUserPreferences as jest.Mock).mockReturnValue({
       id: 'prefs-1',
       default_rest_seconds: 90,
+      rest_timer_display_format: 'seconds',
       keep_awake: 1,
       rest_overlay_enabled: 0,
       week_starts_on: 1,
@@ -71,6 +72,7 @@ describe('identity service', () => {
     expect(initializeDatabase).toHaveBeenCalledTimes(1);
     expect(snapshot.user?.displayName).toBe('Frog Athlete');
     expect(snapshot.preferences?.defaultRestSeconds).toBe(90);
+    expect(snapshot.preferences?.restTimerDisplayFormat).toBe('seconds');
     expect(snapshot.preferences?.restOverlayEnabled).toBe(false);
     expect(snapshot.preferences?.autoBackupEnabled).toBe(false);
     expect(snapshot.preferences?.autoBackupLastUpdatedAt).toBeNull();
@@ -78,6 +80,21 @@ describe('identity service', () => {
     expect(snapshot.preferences).not.toHaveProperty('showRpe');
     expect(snapshot.preferences).not.toHaveProperty('showPreviousValues');
     expect(snapshot.notifications?.reminderDays).toEqual([2, 4, 6]);
+  });
+
+  it('falls back to seconds when the persisted rest timer display format is unknown', () => {
+    (getUserPreferences as jest.Mock).mockReturnValue({
+      id: 'prefs-1',
+      default_rest_seconds: 90,
+      rest_timer_display_format: 'legacy_format',
+      keep_awake: 1,
+      rest_overlay_enabled: 0,
+      week_starts_on: 1,
+      auto_backup_enabled: 0,
+      auto_backup_last_exported_at: null,
+    });
+
+    expect(getIdentitySnapshot().preferences?.restTimerDisplayFormat).toBe('seconds');
   });
 
   it('maps null rows and notification fallbacks safely', () => {
@@ -159,6 +176,7 @@ describe('identity service', () => {
       expect.stringContaining('UPDATE user_preferences'),
       120,
       0,
+      'seconds',
       expect.any(String),
       'prefs-1',
     );
@@ -168,6 +186,7 @@ describe('identity service', () => {
       unitSystem: 'imperial',
       weekStartsOn: 0,
       defaultRestSeconds: 120,
+      restTimerDisplayFormat: 'seconds',
     });
   });
 
@@ -184,6 +203,7 @@ describe('identity service', () => {
       expect.stringContaining('UPDATE user_preferences'),
       90,
       1,
+      'seconds',
       expect.any(String),
       'prefs-1',
     );
@@ -202,6 +222,7 @@ describe('identity service', () => {
       expect.stringContaining('UPDATE user_preferences'),
       15,
       1,
+      'seconds',
       expect.any(String),
       'prefs-1',
     );
@@ -220,6 +241,7 @@ describe('identity service', () => {
       expect.stringContaining('UPDATE user_preferences'),
       600,
       1,
+      'seconds',
       expect.any(String),
       'prefs-1',
     );
@@ -325,6 +347,26 @@ describe('identity service', () => {
         displayName: 'Ana Local',
         reminderDays: [1, 3, 5],
       }),
+    );
+  });
+
+  it('persists the selected rest timer display format with local settings', () => {
+    saveLocalProfileSettings(
+      createLocalProfileSettingsInput({
+        restTimerDisplayFormat: 'minutes_seconds',
+      }),
+    );
+
+    expect(database.runSync).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining('rest_timer_display_format = ?'),
+      120,
+      1,
+      0,
+      1,
+      'minutes_seconds',
+      expect.any(String),
+      'prefs-1',
     );
   });
 

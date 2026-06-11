@@ -1,10 +1,13 @@
 import { EmitterSubscription, NativeEventEmitter, NativeModules, Platform } from 'react-native';
 
+import type { RestTimerDisplayFormat } from '@/src/shared/types/domain';
+
 type RestOverlayPayload = {
   workoutId: string;
   sourceSetId?: string | null;
   endsAtMs: number;
   isFinished?: boolean;
+  restTimerDisplayFormat: RestTimerDisplayFormat;
 };
 
 type RestOverlayPressedEvent = {

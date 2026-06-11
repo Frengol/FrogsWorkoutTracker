@@ -26,6 +26,7 @@ export const createLocalProfileSettingsInput = (overrides: Record<string, unknow
   experienceLevel: 'intermediate' as const,
   unitSystem: 'metric' as const,
   defaultRestSeconds: 120,
+  restTimerDisplayFormat: 'seconds' as const,
   weekStartsOn: 1 as const,
   keepAwake: true,
   restOverlayEnabled: false,

@@ -97,8 +97,8 @@ android {
         applicationId 'com.frogworkouttracker.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName "0.1.5-beta"
+        versionCode 8
+        versionName "0.1.8-beta"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -204,6 +204,11 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation("com.google.android.play:app-update:2.1.0")
+    constraints {
+        implementation("commons-io:commons-io:2.22.0") {
+            because("Expo modules bring older Commons IO versions flagged by OSV.")
+        }
+    }
 
     def isGifEnabled = (findProperty('expo.gif.enabled') ?: "") == "true";
     def isWebpEnabled = (findProperty('expo.webp.enabled') ?: "") == "true";

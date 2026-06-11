@@ -13,10 +13,11 @@ const PERIOD_DAYS: Record<Exclude<AnalyticsPeriod, 'all'>, number> = {
   '7d': 7,
   '30d': 30,
   '3m': 90,
+  '6m': 180,
   '1y': 365,
 };
 
-export const analyticsPeriods: AnalyticsPeriod[] = ['7d', '30d', '3m', '1y', 'all'];
+export const analyticsPeriods: AnalyticsPeriod[] = ['7d', '30d', '3m', '6m', '1y', 'all'];
 
 export const getAnalyticsPeriodDays = (period: AnalyticsPeriod) =>
   period === 'all' ? null : PERIOD_DAYS[period];

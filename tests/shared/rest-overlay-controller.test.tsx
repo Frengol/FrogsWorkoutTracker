@@ -6,11 +6,13 @@ jest.mock('@/src/modules/identity/service', () => ({
 }));
 
 let mockRuntimeRestOverlayEnabled = true;
+let mockRuntimeRestTimerDisplayFormat = 'seconds';
 
 jest.mock('@/src/shared/config/app-bootstrap', () => ({
   useAppBootstrap: jest.fn(() => ({
     refresh: jest.fn(),
     restOverlayEnabled: mockRuntimeRestOverlayEnabled,
+    restTimerDisplayFormat: mockRuntimeRestTimerDisplayFormat,
   })),
 }));
 
@@ -77,6 +79,7 @@ describe('RestOverlayController', () => {
     userPresentListener = null;
     appStateListener = null;
     mockRuntimeRestOverlayEnabled = true;
+    mockRuntimeRestTimerDisplayFormat = 'seconds';
     Object.defineProperty(Platform, 'OS', {
       configurable: true,
       value: 'android',
@@ -131,6 +134,7 @@ describe('RestOverlayController', () => {
         sourceSetId: 'set-1',
         endsAtMs: expect.any(Number),
         isFinished: false,
+        restTimerDisplayFormat: 'seconds',
       }),
     );
   });
@@ -152,8 +156,32 @@ describe('RestOverlayController', () => {
         sourceSetId: 'set-runtime',
         endsAtMs: expect.any(Number),
         isFinished: false,
+        restTimerDisplayFormat: 'seconds',
       }),
     );
+  });
+
+  it('updates the Android overlay format reactively without restarting the active rest', async () => {
+    useWorkoutUiStore.getState().startRest(90, 'notif-format', 'set-format', 'workout-format');
+    const originalEndsAt = useWorkoutUiStore.getState().restEndsAt;
+    const screen = renderScreen(<RestOverlayController />);
+
+    await waitFor(() => expect(updateRestOverlay).toHaveBeenCalled());
+    (updateRestOverlay as jest.Mock).mockClear();
+
+    mockRuntimeRestTimerDisplayFormat = 'minutes_seconds';
+    screen.rerender(<RestOverlayController />);
+
+    await waitFor(() =>
+      expect(updateRestOverlay).toHaveBeenCalledWith({
+        workoutId: 'workout-format',
+        sourceSetId: 'set-format',
+        endsAtMs: originalEndsAt,
+        isFinished: false,
+        restTimerDisplayFormat: 'minutes_seconds',
+      }),
+    );
+    expect(useWorkoutUiStore.getState().restEndsAt).toBe(originalEndsAt);
   });
 
   it('keeps the active rest intact when native overlay update and show fail', async () => {
@@ -172,6 +200,7 @@ describe('RestOverlayController', () => {
         sourceSetId: 'set-native-fail',
         endsAtMs: expect.any(Number),
         isFinished: false,
+        restTimerDisplayFormat: 'seconds',
       }),
     );
 
@@ -196,6 +225,7 @@ describe('RestOverlayController', () => {
         sourceSetId: 'set-bg',
         endsAtMs: expect.any(Number),
         isFinished: false,
+        restTimerDisplayFormat: 'seconds',
       }),
     );
   });
@@ -238,6 +268,7 @@ describe('RestOverlayController', () => {
         sourceSetId: 'set-2',
         endsAtMs: expect.any(Number),
         isFinished: true,
+        restTimerDisplayFormat: 'seconds',
       }),
     );
     expect(sendRestTimerEndedNotification).not.toHaveBeenCalled();

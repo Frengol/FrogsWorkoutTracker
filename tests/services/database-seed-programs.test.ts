@@ -357,11 +357,26 @@ describe('database routine seed bootstrap', () => {
 
     databaseModule.initializeDatabase();
 
-    expect(fake.state.userVersion).toBe(12);
+    expect(fake.state.userVersion).toBe(14);
     expect(fake.state.exerciseColumns).not.toContain('is_archived');
     expect(fake.db.execSync).toHaveBeenCalledWith(expect.stringContaining('CREATE TABLE exercises_v12'));
     expect(fake.db.execSync).toHaveBeenCalledWith('DROP TABLE exercises');
     expect(fake.db.execSync).toHaveBeenCalledWith('ALTER TABLE exercises_v12 RENAME TO exercises');
+    expect(fake.db.execSync).toHaveBeenCalledWith('ALTER TABLE routine_exercises ADD COLUMN set_type_sequence_json TEXT');
+  });
+
+  it('adds the conservative seconds rest timer display preference during schema migration', () => {
+    const { fake, databaseModule } = loadDatabaseModule({
+      userVersion: 12,
+    });
+
+    databaseModule.initializeDatabase();
+
+    expect(fake.state.userVersion).toBe(14);
+    expect(fake.db.execSync).toHaveBeenCalledWith(
+      "ALTER TABLE user_preferences ADD COLUMN rest_timer_display_format TEXT NOT NULL DEFAULT 'seconds'",
+    );
+    expect(fake.db.execSync).toHaveBeenCalledWith('ALTER TABLE routine_exercises ADD COLUMN set_type_sequence_json TEXT');
   });
 
   it('preserves visible library routines from existing installs during normal updates', () => {

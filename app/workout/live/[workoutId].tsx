@@ -11,7 +11,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -56,10 +55,22 @@ import {
   parseCardioDurationInput,
 } from '@/src/modules/workouts/session-meta';
 import { SeriesNumberInput } from '@/src/modules/workouts/series-number-input';
+import { formatRestTimerCountdown } from '@/src/modules/workouts/rest-timer-display';
+import { useAppBootstrap } from '@/src/shared/config/app-bootstrap';
 import { getEquipmentLabel, getMuscleGroupLabel, getWorkoutTitleLabel } from '@/src/shared/copy/labels';
 import { recordDiagnosticAction } from '@/src/shared/diagnostics/service';
 import { useAppDialog } from '@/src/shared/design/app-dialog';
-import { AppScreen, Card, EmptyState, Field, PrimaryButton, ScreenHeader, SecondaryButton } from '@/src/shared/design/ui';
+import { MeasuredFocusProvider } from '@/src/shared/design/measured-focus';
+import {
+  AppScreen,
+  Card,
+  EmptyState,
+  Field,
+  MeasuredTextInput,
+  PrimaryButton,
+  ScreenHeader,
+  SecondaryButton,
+} from '@/src/shared/design/ui';
 import { colors, radii, shadows, spacing, typography } from '@/src/shared/design/tokens';
 import { routes } from '@/src/shared/navigation/routes';
 import { diffInSeconds, formatDuration } from '@/src/shared/utils/date';
@@ -247,6 +258,7 @@ export default function LiveWorkoutScreen() {
 function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string; focusSetId?: string }) {
   const dialog = useAppDialog();
   const insets = useSafeAreaInsets();
+  const { restTimerDisplayFormat } = useAppBootstrap();
   const { height: viewportHeight } = useWindowDimensions();
   const [model, setModel] = useState(() => getWorkoutLiveModel(workoutId));
   const [setInputs, setSetInputs] = useState<Record<string, SetInputDraft>>(() => buildSetInputState(model));
@@ -283,13 +295,7 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
   const keyboardListGuard = keyboardHeight > 0 ? keyboardHeight + KEYBOARD_SUGGESTION_GUARD_HEIGHT : 0;
   const exerciseListBottomPadding = 180 + insets.bottom + Math.max(restListGuard, keyboardListGuard);
   const modalCardBottomPadding = spacing.xxl + insets.bottom;
-  const {
-    cancelMeasuredFocusReveal,
-    handleListScrollOffset,
-    registerFocusable,
-    registerFocusableLayout,
-    revealFocusable,
-  } = useMeasuredListFocus({
+  const measuredListFocus = useMeasuredListFocus({
     listRef: exerciseListRef,
     viewportHeight,
     keyboardHeight,
@@ -297,6 +303,13 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
     bottomOverlayHeight: restListGuard,
     screenName: 'workout-live',
   });
+  const {
+    cancelMeasuredFocusReveal,
+    handleListScrollOffset,
+    registerFocusable,
+    registerFocusableLayout,
+    revealFocusable,
+  } = measuredListFocus;
   const handleExerciseListScrollOffset = useCallback(
     (offset: number) => {
       listScrollOffsetRef.current = offset;
@@ -336,10 +349,26 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
     },
     [revealFocusable],
   );
+  const focusSetInExerciseListRef = useRef(focusSetInExerciseList);
+  const consumedRouteFocusKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    focusSetInExerciseList(focusSetId);
-  }, [focusSetId, focusSetInExerciseList]);
+    focusSetInExerciseListRef.current = focusSetInExerciseList;
+  }, [focusSetInExerciseList]);
+
+  useEffect(() => {
+    if (!focusSetId) {
+      return;
+    }
+
+    const routeFocusKey = `${workoutId}:${focusSetId}`;
+    if (consumedRouteFocusKeyRef.current === routeFocusKey) {
+      return;
+    }
+
+    consumedRouteFocusKeyRef.current = routeFocusKey;
+    focusSetInExerciseListRef.current(focusSetId);
+  }, [focusSetId, workoutId]);
 
   useFocusEffect(reload);
 
@@ -873,15 +902,13 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
         </View>
 
         <View style={styles.exerciseNoteRow}>
-          <TextInput
+          <MeasuredTextInput
             accessibilityLabel={`Nota do exercício ${item.exercise.name}`}
+            measuredFocusId={exerciseNoteFieldId}
             value={exerciseNoteInputs[item.workoutExercise.id] ?? ''}
             onChangeText={(value) => updateExerciseNoteInput(item.workoutExercise.id, value)}
-            onFocus={() => revealFocusable(exerciseNoteFieldId)}
-            onLayout={registerFocusableLayout(exerciseNoteFieldId)}
             placeholder="Nota rápida do exercício"
             placeholderTextColor={colors.textMuted}
-            ref={registerFocusable(exerciseNoteFieldId)}
             style={styles.exerciseNoteInput}
             testID={`input-workout-live-note-${item.workoutExercise.id}`}
           />
@@ -907,15 +934,13 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
               {cardioMachine ? (
                 <Field
                   label="Velocidade"
+                  measuredFocusId={getCardioFieldId('speedInput')}
                   value={cardioDraft?.speedInput ?? ''}
                   keyboardType="decimal-pad"
                   onChangeText={(value) => updateCardioInput(cardioSet.id, 'speedInput', value)}
                   onEndEditing={(event) => {
                     updateCardioInput(cardioSet.id, 'speedInput', event.nativeEvent.text);
                   }}
-                  inputRef={registerFocusable(getCardioFieldId('speedInput'))}
-                  onFocus={() => revealFocusable(getCardioFieldId('speedInput'))}
-                  onLayout={registerFocusableLayout(getCardioFieldId('speedInput'))}
                   placeholder="Ex.: 12"
                   style={{ flex: 1 }}
                   testID={`input-workout-live-cardio-speed-${cardioSet.id}`}
@@ -923,15 +948,13 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
               ) : null}
               <Field
                 label="Duração (HH:MM)"
+                measuredFocusId={getCardioFieldId('durationInput')}
                 value={cardioDraft?.durationInput ?? ''}
                 onChangeText={(value) => updateCardioInput(cardioSet.id, 'durationInput', normalizeCardioDurationDigits(value))}
                 onEndEditing={(event) => {
                   const formattedValue = formatCardioDurationFromDigits(event.nativeEvent.text);
                   updateCardioInput(cardioSet.id, 'durationInput', formattedValue);
                 }}
-                inputRef={registerFocusable(getCardioFieldId('durationInput'))}
-                onFocus={() => revealFocusable(getCardioFieldId('durationInput'))}
-                onLayout={registerFocusableLayout(getCardioFieldId('durationInput'))}
                 placeholder="00:30"
                 style={{ flex: 1 }}
                 testID={`input-workout-live-cardio-duration-${cardioSet.id}`}
@@ -939,15 +962,13 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
               {!cardioMachine ? (
                 <Field
                   label="Velocidade"
+                  measuredFocusId={getCardioFieldId('speedInput')}
                   value={cardioDraft?.speedInput ?? ''}
                   keyboardType="decimal-pad"
                   onChangeText={(value) => updateCardioInput(cardioSet.id, 'speedInput', value)}
                   onEndEditing={(event) => {
                     updateCardioInput(cardioSet.id, 'speedInput', event.nativeEvent.text);
                   }}
-                  inputRef={registerFocusable(getCardioFieldId('speedInput'))}
-                  onFocus={() => revealFocusable(getCardioFieldId('speedInput'))}
-                  onLayout={registerFocusableLayout(getCardioFieldId('speedInput'))}
                   placeholder="Ex.: 5.2"
                   style={{ flex: 1 }}
                   testID={`input-workout-live-cardio-speed-${cardioSet.id}`}
@@ -958,6 +979,7 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
             <View style={styles.cardioFieldsRow}>
               <Field
                 label="Distância (km)"
+                measuredFocusId={getCardioFieldId('distanceInput')}
                 value={cardioDraft?.distanceInput ?? ''}
                 keyboardType="decimal-pad"
                 onChangeText={(value) => updateCardioInput(cardioSet.id, 'distanceInput', normalizeKilometersInput(value))}
@@ -965,9 +987,6 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
                   const formattedValue = normalizeKilometersInputOnBlur(event.nativeEvent.text);
                   updateCardioInput(cardioSet.id, 'distanceInput', formattedValue);
                 }}
-                inputRef={registerFocusable(getCardioFieldId('distanceInput'))}
-                onFocus={() => revealFocusable(getCardioFieldId('distanceInput'))}
-                onLayout={registerFocusableLayout(getCardioFieldId('distanceInput'))}
                 placeholder="Ex.: 3,5"
                 style={{ flex: 1 }}
                 testID={`input-workout-live-cardio-distance-${cardioSet.id}`}
@@ -975,15 +994,13 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
               {cardioMachine ? (
                 <Field
                   label="Elevação / nível"
+                  measuredFocusId={getCardioFieldId('elevationInput')}
                   value={cardioDraft?.elevationInput ?? ''}
                   keyboardType="decimal-pad"
                   onChangeText={(value) => updateCardioInput(cardioSet.id, 'elevationInput', value)}
                   onEndEditing={(event) => {
                     updateCardioInput(cardioSet.id, 'elevationInput', event.nativeEvent.text);
                   }}
-                  inputRef={registerFocusable(getCardioFieldId('elevationInput'))}
-                  onFocus={() => revealFocusable(getCardioFieldId('elevationInput'))}
-                  onLayout={registerFocusableLayout(getCardioFieldId('elevationInput'))}
                   placeholder="Ex.: 8"
                   style={{ flex: 1 }}
                   testID={`input-workout-live-cardio-elevation-${cardioSet.id}`}
@@ -1082,12 +1099,10 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
                       diagnosticScreen="workout-live"
                       diagnosticFieldId={`input-workout-live-weight-${set.id}`}
                       keyboardType="decimal-pad"
+                      measuredFocusId={getSetFieldId(set.id, 'weightInput')}
                       onChangeText={(value) => updateSetInput(set.id, 'weightInput', value)}
-                      onFocus={() => revealFocusable(getSetFieldId(set.id, 'weightInput'))}
-                      onLayout={registerFocusableLayout(getSetFieldId(set.id, 'weightInput'))}
                       placeholder="-"
                       placeholderTextColor={colors.textMuted}
-                      ref={registerFocusable(getSetFieldId(set.id, 'weightInput'))}
                       style={[styles.cellInput, set.id === activeSetId ? styles.cellInputActive : null]}
                       testID={`input-workout-live-weight-${set.id}`}
                     />
@@ -1098,12 +1113,10 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
                       diagnosticScreen="workout-live"
                       diagnosticFieldId={`input-workout-live-reps-${set.id}`}
                       keyboardType="number-pad"
+                      measuredFocusId={getSetFieldId(set.id, 'repsInput')}
                       onChangeText={(value) => updateSetInput(set.id, 'repsInput', value)}
-                      onFocus={() => revealFocusable(getSetFieldId(set.id, 'repsInput'))}
-                      onLayout={registerFocusableLayout(getSetFieldId(set.id, 'repsInput'))}
                       placeholder="-"
                       placeholderTextColor={colors.textMuted}
-                      ref={registerFocusable(getSetFieldId(set.id, 'repsInput'))}
                       style={[styles.cellInput, set.id === activeSetId ? styles.cellInputActive : null]}
                       testID={`input-workout-live-reps-${set.id}`}
                     />
@@ -1146,86 +1159,86 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
       />
 
       <View style={styles.exerciseListFrame}>
-        <DraggableFlatList
-          activationDistance={18}
-          autoscrollThreshold={80}
-          containerStyle={styles.exerciseList}
-          contentContainerStyle={[styles.exerciseListContent, { paddingBottom: exerciseListBottomPadding }]}
-          data={model.exercises}
-          keyExtractor={(item) => item.workoutExercise.id}
-          keyboardDismissMode="on-drag"
-          keyboardShouldPersistTaps="handled"
-          onDragEnd={({ data }) => {
-            flushLiveInputs();
-            reorderWorkoutExercises(
-              workoutId,
-              data.map((entry) => entry.workoutExercise.id),
-            );
-            reload();
-          }}
-          onScrollOffsetChange={handleExerciseListScrollOffset}
-          ref={exerciseListRef}
-          renderItem={renderExerciseCard}
-          scrollEventThrottle={16}
-          testID="list-workout-live-exercises"
-          ListEmptyComponent={
-            <EmptyState
-              title="Adicione o primeiro exercício"
-              subtitle="Monte o treino com exercícios em sequência e registre cada série na tabela."
-              actionLabel="Adicionar exercício"
-              onAction={() => {
-                flushLiveInputs();
-                setExercisePickerMode({ kind: 'add' });
-              }}
-              testID="empty-workout-live-exercises"
-              actionTestID="btn-workout-live-open-picker-empty"
-            />
-          }
-          ListFooterComponent={
-            <View style={styles.footerContent}>
-              <SecondaryButton
-                label="Adicionar exercício"
-                onPress={() => {
+        <MeasuredFocusProvider controller={measuredListFocus}>
+          <DraggableFlatList
+            activationDistance={18}
+            autoscrollThreshold={80}
+            containerStyle={styles.exerciseList}
+            contentContainerStyle={[styles.exerciseListContent, { paddingBottom: exerciseListBottomPadding }]}
+            data={model.exercises}
+            keyExtractor={(item) => item.workoutExercise.id}
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+            onDragEnd={({ data }) => {
+              flushLiveInputs();
+              reorderWorkoutExercises(
+                workoutId,
+                data.map((entry) => entry.workoutExercise.id),
+              );
+              reload();
+            }}
+            onScrollOffsetChange={handleExerciseListScrollOffset}
+            ref={exerciseListRef}
+            renderItem={renderExerciseCard}
+            scrollEventThrottle={16}
+            testID="list-workout-live-exercises"
+            ListEmptyComponent={
+              <EmptyState
+                title="Adicione o primeiro exercício"
+                subtitle="Monte o treino com exercícios em sequência e registre cada série na tabela."
+                actionLabel="Adicionar exercício"
+                onAction={() => {
                   flushLiveInputs();
                   setExercisePickerMode({ kind: 'add' });
                 }}
-                testID="btn-workout-live-open-picker"
+                testID="empty-workout-live-exercises"
+                actionTestID="btn-workout-live-open-picker-empty"
               />
-
-              <Card variant="muted">
-                <Field
-                  inputRef={registerFocusable('live-workout-note')}
-                  label="Notas gerais do treino"
-                  value={workoutNoteInput}
-                  onChangeText={updateWorkoutNoteInput}
-                  onFocus={() => revealFocusable('live-workout-note')}
-                  onLayout={registerFocusableLayout('live-workout-note')}
-                  placeholder="Como foi o treino? Algum ajuste geral?"
-                  multiline
-                />
-              </Card>
-
-              <View style={styles.bottomRow}>
+            }
+            ListFooterComponent={
+              <View style={styles.footerContent}>
                 <SecondaryButton
-                  label="Descartar"
+                  label="Adicionar exercício"
                   onPress={() => {
-                    confirmDiscardWorkout().catch(() => undefined);
+                    flushLiveInputs();
+                    setExercisePickerMode({ kind: 'add' });
                   }}
-                  style={{ flex: 1 }}
-                  testID="btn-workout-live-discard"
+                  testID="btn-workout-live-open-picker"
                 />
-                <PrimaryButton
-                  label="Finalizar treino"
-                  onPress={() => {
-                    handleFinishWorkout().catch(() => undefined);
-                  }}
-                  style={{ flex: 1 }}
-                  testID="btn-workout-live-finish"
-                />
+
+                <Card variant="muted">
+                  <Field
+                    label="Notas gerais do treino"
+                    measuredFocusId="live-workout-note"
+                    value={workoutNoteInput}
+                    onChangeText={updateWorkoutNoteInput}
+                    placeholder="Como foi o treino? Algum ajuste geral?"
+                    multiline
+                  />
+                </Card>
+
+                <View style={styles.bottomRow}>
+                  <SecondaryButton
+                    label="Descartar"
+                    onPress={() => {
+                      confirmDiscardWorkout().catch(() => undefined);
+                    }}
+                    style={{ flex: 1 }}
+                    testID="btn-workout-live-discard"
+                  />
+                  <PrimaryButton
+                    label="Finalizar treino"
+                    onPress={() => {
+                      handleFinishWorkout().catch(() => undefined);
+                    }}
+                    style={{ flex: 1 }}
+                    testID="btn-workout-live-finish"
+                  />
+                </View>
               </View>
-            </View>
-          }
-        />
+            }
+          />
+        </MeasuredFocusProvider>
 
         <PrFeedbackToast getDiagnosticDetail={getPrFeedbackDiagnosticDetail} />
       </View>
@@ -1233,17 +1246,17 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
       {isRestFinished ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Descanso encerrado, toque para voltar"
+          accessibilityLabel="Descanso encerrado, toque para fechar"
           onPress={handleOpenEndedRest}
           style={[styles.restTimer, { bottom: restTimerBottom }]}
           testID="card-workout-live-rest-ended">
           <Text style={styles.restLabel}>Descanso</Text>
-          <Text style={styles.restEndedValue}>Encerrado, toque para voltar</Text>
+          <Text style={styles.restEndedValue}>Encerrado, toque para fechar</Text>
         </Pressable>
       ) : remainingRest > 0 ? (
         <View style={[styles.restTimer, { bottom: restTimerBottom }]}>
           <Text style={styles.restLabel}>Descanso</Text>
-          <Text style={styles.restValue}>{remainingRest}s</Text>
+          <Text style={styles.restValue}>{formatRestTimerCountdown(remainingRest, restTimerDisplayFormat)}</Text>
           <View style={styles.restActions}>
             <SecondaryButton label="-15s" onPress={() => { handleAdjustRest(-15).catch(() => undefined); }} style={{ flex: 1 }} />
             <SecondaryButton label="+15s" onPress={() => { handleAdjustRest(15).catch(() => undefined); }} style={{ flex: 1 }} />
@@ -1444,6 +1457,9 @@ const styles = StyleSheet.create({
     color: colors.primary,
     fontSize: 13,
     letterSpacing: 0.3,
+    includeFontPadding: false,
+    textAlign: 'center',
+    textAlignVertical: 'center',
   },
   cardioCompleteButton: {
     minHeight: 48,
@@ -1466,7 +1482,7 @@ const styles = StyleSheet.create({
   tableHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: spacing.xs,
+    paddingHorizontal: spacing.sm,
     paddingBottom: spacing.xs,
     gap: spacing.sm,
   },
@@ -1476,6 +1492,7 @@ const styles = StyleSheet.create({
     color: colors.textTertiary,
     textTransform: 'uppercase',
     letterSpacing: 0.7,
+    textAlign: 'center',
   },
   tableBody: {
     borderWidth: 1,
@@ -1637,16 +1654,22 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     fontSize: 12,
     letterSpacing: 1.1,
+    width: '100%',
+    textAlign: 'center',
   },
   restValue: {
     fontFamily: typography.display,
     color: colors.text,
     fontSize: 32,
+    width: '100%',
+    textAlign: 'center',
   },
   restEndedValue: {
     fontFamily: typography.bodySemi,
     color: colors.text,
     fontSize: 16,
+    width: '100%',
+    textAlign: 'center',
   },
   restActions: {
     flexDirection: 'row',

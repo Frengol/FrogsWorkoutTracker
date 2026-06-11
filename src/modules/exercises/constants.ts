@@ -9,6 +9,7 @@ export const muscleGroups: MuscleGroup[] = [
   'quads',
   'hamstrings',
   'glutes',
+  'adductors',
   'calves',
   'core',
   'forearms',

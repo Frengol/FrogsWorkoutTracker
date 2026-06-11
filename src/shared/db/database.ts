@@ -5,7 +5,7 @@ import { createDeviceId, createId } from '@/src/shared/utils/id';
 import { nowIso } from '@/src/shared/utils/date';
 
 const DB_NAME = 'frog-workout-tracker.db';
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 14;
 
 const db = openDatabaseSync(DB_NAME);
 
@@ -71,6 +71,7 @@ const createTables = () => {
       ${baseColumnsSql},
       user_id TEXT NOT NULL,
       default_rest_seconds INTEGER NOT NULL,
+      rest_timer_display_format TEXT NOT NULL DEFAULT 'seconds',
       keep_awake INTEGER NOT NULL,
       rest_overlay_enabled INTEGER NOT NULL DEFAULT 0,
       week_starts_on INTEGER NOT NULL,
@@ -129,12 +130,13 @@ const createTables = () => {
       cardio_duration_seconds INTEGER,
       cardio_distance_meters REAL,
       cardio_speed REAL,
-      cardio_elevation REAL,
-      note TEXT,
-      private_link TEXT,
-      superset_group TEXT,
-      warmup_enabled INTEGER NOT NULL DEFAULT 0
-    );
+        cardio_elevation REAL,
+        note TEXT,
+        private_link TEXT,
+        superset_group TEXT,
+        warmup_enabled INTEGER NOT NULL DEFAULT 0,
+        set_type_sequence_json TEXT
+      );
 
     CREATE TABLE IF NOT EXISTS workouts (
       ${baseColumnsSql},
@@ -651,6 +653,47 @@ const migrateToV12 = () => {
   }
 };
 
+const migrateToV13 = () => {
+  if (!tableHasColumn('user_preferences', 'rest_timer_display_format')) {
+    db.execSync("ALTER TABLE user_preferences ADD COLUMN rest_timer_display_format TEXT NOT NULL DEFAULT 'seconds'");
+  }
+};
+
+const buildLegacyRoutineSetTypeSequenceJson = (targetSets: number, warmupEnabled: number) => {
+  const normalSetCount = Math.max(1, Math.trunc(Number.isFinite(targetSets) ? targetSets : 1));
+  return JSON.stringify([
+    ...(warmupEnabled === 1 ? ['warmup'] : []),
+    ...Array.from({ length: normalSetCount }, () => 'normal'),
+  ]);
+};
+
+const migrateToV14 = () => {
+  if (!tableHasColumn('routine_exercises', 'set_type_sequence_json')) {
+    db.execSync('ALTER TABLE routine_exercises ADD COLUMN set_type_sequence_json TEXT');
+  }
+
+  const routineExercises = db.getAllSync<{
+    id: string;
+    target_sets: number;
+    warmup_enabled: number;
+    set_type_sequence_json: string | null;
+  }>(
+    `
+      SELECT id, target_sets, warmup_enabled, set_type_sequence_json
+      FROM routine_exercises
+      WHERE set_type_sequence_json IS NULL OR set_type_sequence_json = ''
+    `,
+  );
+
+  routineExercises.forEach((exercise) => {
+    db.runSync(
+      'UPDATE routine_exercises SET set_type_sequence_json = ? WHERE id = ?',
+      buildLegacyRoutineSetTypeSequenceJson(exercise.target_sets, exercise.warmup_enabled),
+      exercise.id,
+    );
+  });
+};
+
 const ensureDeviceId = () => {
   const existing = getMeta('device_id');
   if (existing) {
@@ -707,8 +750,8 @@ const seedUser = (originDeviceId: string) => {
     `
       INSERT INTO user_preferences (
         id, created_at, updated_at, deleted_at, version, schema_version, remote_id, sync_state, last_exported_at, origin_device_id,
-        user_id, default_rest_seconds, keep_awake, rest_overlay_enabled, week_starts_on, auto_backup_enabled, auto_backup_last_exported_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        user_id, default_rest_seconds, rest_timer_display_format, keep_awake, rest_overlay_enabled, week_starts_on, auto_backup_enabled, auto_backup_last_exported_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
     preferences.id,
     preferences.createdAt,
@@ -722,6 +765,7 @@ const seedUser = (originDeviceId: string) => {
     preferences.originDeviceId,
     user.id,
     90,
+    'seconds',
     1,
     0,
     1,
@@ -869,6 +913,14 @@ export const initializeDatabase = () => {
     if (getSchemaVersion() < 12) {
       migrateToV12();
     }
+
+    if (getSchemaVersion() < 13) {
+      migrateToV13();
+    }
+
+    if (getSchemaVersion() < 14) {
+      migrateToV14();
+    }
   }
 
   db.execSync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -944,6 +996,7 @@ export const getUserPreferences = () =>
     id: string;
     user_id: string;
     default_rest_seconds: number;
+    rest_timer_display_format: string;
     keep_awake: number;
     rest_overlay_enabled: number;
     week_starts_on: 0 | 1;

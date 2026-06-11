@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   Keyboard,
   type LayoutChangeEvent,
@@ -34,8 +34,17 @@ type MeasuredScrollOptions = {
   screenName?: string;
 };
 
-type MeasurableNode = {
+export type MeasurableNode = {
   measureInWindow?: (callback: (x: number, y: number, width: number, height: number) => void) => void;
+};
+
+export type MeasuredFocusController = {
+  cancelMeasuredFocusReveal: () => void;
+  handleScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  handleScrollOffset: (offset: number) => void;
+  registerFocusable: (fieldId: string) => (node: MeasurableNode | null) => void;
+  registerFocusableLayout: (fieldId: string) => (event: LayoutChangeEvent) => void;
+  revealFocusable: (fieldId: string) => void;
 };
 
 type StoredLayout = {
@@ -433,14 +442,24 @@ const useMeasuredScrollableFocus = ({
 
   useEffect(() => clearPendingMeasuredReveals, [clearPendingMeasuredReveals]);
 
-  return {
-    cancelMeasuredFocusReveal: clearFocusedMeasuredReveal,
-    handleScroll,
-    handleScrollOffset: updateMeasuredScrollOffset,
-    registerFocusable,
-    registerFocusableLayout,
-    revealFocusable,
-  };
+  return useMemo<MeasuredFocusController>(
+    () => ({
+      cancelMeasuredFocusReveal: clearFocusedMeasuredReveal,
+      handleScroll,
+      handleScrollOffset: updateMeasuredScrollOffset,
+      registerFocusable,
+      registerFocusableLayout,
+      revealFocusable,
+    }),
+    [
+      clearFocusedMeasuredReveal,
+      handleScroll,
+      registerFocusable,
+      registerFocusableLayout,
+      revealFocusable,
+      updateMeasuredScrollOffset,
+    ],
+  );
 };
 
 export const useMeasuredListFocus = ({
@@ -460,11 +479,14 @@ export const useMeasuredListFocus = ({
     scrollToMeasuredOffset,
   });
 
-  return {
-    ...measuredFocus,
-    handleListScroll: measuredFocus.handleScroll,
-    handleListScrollOffset: measuredFocus.handleScrollOffset,
-  };
+  return useMemo(
+    () => ({
+      ...measuredFocus,
+      handleListScroll: measuredFocus.handleScroll,
+      handleListScrollOffset: measuredFocus.handleScrollOffset,
+    }),
+    [measuredFocus],
+  );
 };
 
 export const useMeasuredScrollViewFocus = ({
@@ -484,10 +506,13 @@ export const useMeasuredScrollViewFocus = ({
     scrollToMeasuredOffset,
   });
 
-  return {
-    ...measuredFocus,
-    handleScrollViewScroll: measuredFocus.handleScroll,
-  };
+  return useMemo(
+    () => ({
+      ...measuredFocus,
+      handleScrollViewScroll: measuredFocus.handleScroll,
+    }),
+    [measuredFocus],
+  );
 };
 
 export const getKeyboardAwareBottomSheetStyles = ({

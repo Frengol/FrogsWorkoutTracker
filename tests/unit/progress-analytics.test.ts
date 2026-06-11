@@ -1,9 +1,11 @@
 import {
+  analyticsPeriods,
   buildMonthlyReportSnapshot,
   buildYearInReviewSnapshot,
   calculatePercentageDelta,
   estimateBestPaceMetersPerMinute,
   getAlignedCalendarWeeks,
+  getAnalyticsPeriodDays,
   getCurrentStreakFromDays,
   getLastClosedMonthKey,
   getPeriodWindow,
@@ -17,6 +19,17 @@ describe('progress analytics helpers', () => {
     expect(window.endDayKey).toBe('2026-03-24');
     expect(window.previousStartDayKey).toBe('2026-03-11');
     expect(window.previousEndDayKey).toBe('2026-03-17');
+  });
+
+  it('exposes a six-month rolling period between three months and one year', () => {
+    const window = getPeriodWindow('6m', new Date('2026-03-24T12:00:00.000Z'));
+
+    expect(analyticsPeriods).toEqual(['7d', '30d', '3m', '6m', '1y', 'all']);
+    expect(getAnalyticsPeriodDays('6m')).toBe(180);
+    expect(window.startDayKey).toBe('2025-09-26');
+    expect(window.endDayKey).toBe('2026-03-24');
+    expect(window.previousStartDayKey).toBe('2025-03-30');
+    expect(window.previousEndDayKey).toBe('2025-09-25');
   });
 
   it('computes current streak from distinct day keys', () => {

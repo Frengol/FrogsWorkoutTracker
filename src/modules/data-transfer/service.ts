@@ -34,6 +34,13 @@ import {
 import { parseCsv, simpleChecksum, toCsv } from '@/src/shared/utils/csv';
 import { createId } from '@/src/shared/utils/id';
 import { nowIso } from '@/src/shared/utils/date';
+import { normalizeRestTimerDisplayFormat } from '@/src/modules/workouts/rest-timer-display';
+import {
+  countRoutineTargetSets,
+  hasRoutineWarmup,
+  normalizeRoutineSetTypes,
+  stringifyRoutineSetTypes,
+} from '@/src/modules/routines/set-types';
 import { refreshAnalyticsCaches } from '@/src/modules/progress/service';
 import { clearAllWorkoutMediaFiles } from '@/src/modules/media/service';
 import { rebuildCompletedWorkoutDerivedData } from '@/src/modules/workouts/service';
@@ -137,7 +144,10 @@ const sanitizeBackupRow = (tableName: string, row: Record<string, unknown>) => {
       show_previous_values: _removedPreviousValues,
       ...sanitized
     } = row;
-    return sanitized;
+    return {
+      ...sanitized,
+      rest_timer_display_format: normalizeRestTimerDisplayFormat(sanitized.rest_timer_display_format),
+    };
   }
 
   if (tableName === 'workouts') {
@@ -162,6 +172,21 @@ const sanitizeBackupRow = (tableName: string, row: Record<string, unknown>) => {
     };
   }
 
+  if (tableName === 'routine_exercises') {
+    const setTypes = normalizeRoutineSetTypes({
+      setTypes: row.set_type_sequence_json,
+      targetSets: Number(row.target_sets ?? 1),
+      warmupEnabled: Number(row.warmup_enabled ?? 0) === 1,
+    });
+
+    return {
+      ...row,
+      target_sets: countRoutineTargetSets(setTypes),
+      warmup_enabled: hasRoutineWarmup(setTypes) ? 1 : 0,
+      set_type_sequence_json: stringifyRoutineSetTypes(setTypes),
+    };
+  }
+
   return row;
 };
 
@@ -175,9 +200,12 @@ const sanitizeBackupEnvelope = (envelope: BackupEnvelopeV1): BackupEnvelopeV1 =>
   ),
 });
 
+const routineSetTypeSchema = z.enum(['warmup', 'normal', 'failure']);
+
 const routineJsonExerciseSchema = z.object({
   exerciseId: z.string().optional(),
   targetSets: z.coerce.number().int().min(1).default(1),
+  setTypes: z.array(routineSetTypeSchema).optional().default([]),
   targetRepsLabel: z.string().optional().default(''),
   restSeconds: z.coerce.number().int().min(0).default(0),
   cardioDurationSeconds: z.coerce.number().int().min(0).nullable().optional().default(null),
@@ -673,6 +701,7 @@ const toRoutineJsonRoutine = (routineId: string) => {
     private_link: string | null;
     superset_group: string | null;
     warmup_enabled: number;
+    set_type_sequence_json: string | null;
     exercise_slug: string;
     exercise_name: string;
     muscle_group: string;
@@ -697,6 +726,7 @@ const toRoutineJsonRoutine = (routineId: string) => {
         re.private_link,
         re.superset_group,
         re.warmup_enabled,
+        re.set_type_sequence_json,
         e.slug AS exercise_slug,
         e.name AS exercise_name,
         e.muscle_group,
@@ -724,6 +754,11 @@ const toRoutineJsonRoutine = (routineId: string) => {
       routineExerciseId: exercise.id,
       exerciseId: exercise.exercise_id,
       targetSets: exercise.target_sets,
+      setTypes: normalizeRoutineSetTypes({
+        setTypes: exercise.set_type_sequence_json,
+        targetSets: exercise.target_sets,
+        warmupEnabled: exercise.warmup_enabled === 1,
+      }),
       targetRepsLabel: exercise.target_reps_label,
       restSeconds: exercise.rest_seconds,
       cardioDurationSeconds: exercise.cardio_duration_seconds,
@@ -1466,6 +1501,11 @@ const importRoutineJsonContent = (content: string, fileName: string): ImportJobR
         }
 
         const exercises = routine.exercises.map((exercise, index) => {
+          const setTypes = normalizeRoutineSetTypes({
+            setTypes: exercise.setTypes,
+            targetSets: exercise.targetSets,
+            warmupEnabled: exercise.warmupEnabled,
+          });
           const importedName = normalizeRoutineImportText(exercise.exercise.name) || 'Exercício importado';
           const reviewKey = importReviewGroupKey(importedName);
           let resolution = exerciseResolutionByReviewKey.get(reviewKey);
@@ -1503,6 +1543,7 @@ const importRoutineJsonContent = (content: string, fileName: string): ImportJobR
             exerciseId: resolution.resolvedExerciseId,
             reviewKey,
             sortOrder: index,
+            setTypes,
           };
         });
         const routineHasReview = exercises.some((exercise) => Boolean(exercise.reviewKey));
@@ -1540,8 +1581,8 @@ const importRoutineJsonContent = (content: string, fileName: string): ImportJobR
               INSERT INTO routine_exercises (
                 id, created_at, updated_at, deleted_at, version, schema_version, remote_id, sync_state, last_exported_at, origin_device_id,
                 routine_id, exercise_id, sort_order, target_sets, target_reps_label, rest_seconds, cardio_duration_seconds, cardio_distance_meters, cardio_speed, cardio_elevation,
-                note, private_link, superset_group, warmup_enabled
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                note, private_link, superset_group, warmup_enabled, set_type_sequence_json
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `,
             routineExerciseBase.id,
             routineExerciseBase.createdAt,
@@ -1556,7 +1597,7 @@ const importRoutineJsonContent = (content: string, fileName: string): ImportJobR
             routineBase.id,
             exercise.exerciseId,
             exercise.sortOrder,
-            exercise.targetSets,
+            countRoutineTargetSets(exercise.setTypes),
             exercise.targetRepsLabel.trim(),
             exercise.restSeconds,
             exercise.cardioDurationSeconds,
@@ -1566,7 +1607,8 @@ const importRoutineJsonContent = (content: string, fileName: string): ImportJobR
             normalizeRoutineImportText(exercise.note),
             normalizeRoutineImportText(exercise.privateLink),
             normalizeRoutineImportText(exercise.supersetGroup),
-            exercise.warmupEnabled ? 1 : 0,
+            hasRoutineWarmup(exercise.setTypes) ? 1 : 0,
+            stringifyRoutineSetTypes(exercise.setTypes),
           );
 
           if (exercise.reviewKey) {

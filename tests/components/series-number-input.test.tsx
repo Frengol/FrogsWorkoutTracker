@@ -2,7 +2,9 @@ import React from 'react';
 import { StyleSheet } from 'react-native';
 
 import { SeriesNumberInput } from '@/src/modules/workouts/series-number-input';
+import { MeasuredFocusProvider } from '@/src/shared/design/measured-focus';
 import { clearDiagnosticLogs, getDiagnosticEvents } from '@/src/shared/diagnostics/service';
+import type { MeasuredFocusController } from '@/src/shared/utils/keyboard';
 import { act, fireEvent, renderScreen } from '@/tests/utils/render';
 
 describe('SeriesNumberInput', () => {
@@ -230,5 +232,56 @@ describe('SeriesNumberInput', () => {
 
     expect(onEndEditing).toHaveBeenCalledWith(expect.objectContaining({ nativeEvent: { text: '95' } }));
     expect(screen.getByText('95')).toBeTruthy();
+  });
+
+  it('uses the shared measured focus contract while preserving numeric input callbacks', () => {
+    const measuredRef = jest.fn();
+    const measuredLayout = jest.fn();
+    const controller: MeasuredFocusController = {
+      cancelMeasuredFocusReveal: jest.fn(),
+      handleScroll: jest.fn(),
+      handleScrollOffset: jest.fn(),
+      registerFocusable: jest.fn(() => measuredRef),
+      registerFocusableLayout: jest.fn(() => measuredLayout),
+      revealFocusable: jest.fn(),
+    };
+    const inputRef = jest.fn();
+    const onBlur = jest.fn();
+    const onFocus = jest.fn();
+    const onLayout = jest.fn();
+    const screen = renderScreen(
+      <MeasuredFocusProvider controller={controller}>
+        <SeriesNumberInput
+          accessibilityLabel="Kg da série 2"
+          diagnosticScreen="workout-live"
+          measuredFocusId="live-set-set-2-weight"
+          onBlur={onBlur}
+          onFocus={onFocus}
+          onLayout={onLayout}
+          ref={inputRef}
+          testID="input-series-weight"
+          value=""
+        />
+      </MeasuredFocusProvider>,
+    );
+
+    fireEvent(screen.getByTestId('input-series-weight'), 'layout', {
+      nativeEvent: { layout: { y: 700, height: 48 } },
+    });
+    fireEvent.press(screen.getByTestId('input-series-weight'));
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+    fireEvent(screen.getByTestId('input-series-weight-editor'), 'focus');
+    fireEvent(screen.getByTestId('input-series-weight-editor'), 'blur');
+
+    expect(controller.registerFocusable).toHaveBeenCalledWith('live-set-set-2-weight');
+    expect(controller.revealFocusable).toHaveBeenCalledWith('live-set-set-2-weight');
+    expect(controller.cancelMeasuredFocusReveal).toHaveBeenCalledTimes(1);
+    expect(measuredLayout).toHaveBeenCalledTimes(1);
+    expect(onLayout).toHaveBeenCalledTimes(1);
+    expect(onFocus).toHaveBeenCalledTimes(1);
+    expect(onBlur).toHaveBeenCalledTimes(1);
+    expect(inputRef).toHaveBeenCalled();
   });
 });

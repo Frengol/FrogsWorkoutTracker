@@ -1,15 +1,21 @@
-import { useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { completeOnboarding } from '@/src/modules/identity/service';
+import {
+  formatRestTimerInput,
+  normalizeRestTimerInput,
+  parseRestTimerInputSeconds,
+  restTimerDisplayFormatOptions,
+} from '@/src/modules/workouts/rest-timer-display';
+import { RestTimerInput } from '@/src/modules/workouts/rest-timer-input';
 import { AppScreen, Card, Field, PrimaryButton, SecondaryButton } from '@/src/shared/design/ui';
 import { colors, radii, spacing, typography } from '@/src/shared/design/tokens';
 import { useAppBootstrap } from '@/src/shared/config/app-bootstrap';
 import { routes } from '@/src/shared/navigation/routes';
 import { getUnitSystemLabel } from '@/src/shared/copy/labels';
-import { useKeyboardHeight, useMeasuredScrollViewFocus } from '@/src/shared/utils/keyboard';
+import type { RestTimerDisplayFormat } from '@/src/shared/types/domain';
 
 const weekOptions = [
   { value: 0, label: 'Domingo', testID: 'btn-onboarding-week-sunday' },
@@ -21,46 +27,39 @@ const unitOptions = [
   { value: 'imperial', label: getUnitSystemLabel('imperial'), testID: 'btn-onboarding-unit-imperial' },
 ] as const;
 
-const parseDefaultRestSeconds = (value: string) => {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return 90;
-  }
-
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : 90;
-};
-
 export default function OnboardingScreen() {
   const [displayName, setDisplayName] = useState('');
   const [weekStartsOn, setWeekStartsOn] = useState<0 | 1>(0);
   const [unitSystem, setUnitSystem] = useState<'metric' | 'imperial'>('metric');
-  const [defaultRestSeconds, setDefaultRestSeconds] = useState('90');
-  const scrollRef = useRef<ScrollView | null>(null);
-  const insets = useSafeAreaInsets();
-  const { height: viewportHeight } = useWindowDimensions();
-  const keyboardHeight = useKeyboardHeight(true);
-  const {
-    cancelMeasuredFocusReveal,
-    handleScrollViewScroll,
-    registerFocusable,
-    registerFocusableLayout,
-    revealFocusable,
-  } = useMeasuredScrollViewFocus({
-    scrollRef,
-    viewportHeight,
-    keyboardHeight,
-    safeAreaBottom: insets.bottom,
-    screenName: 'onboarding',
-  });
+  const [restTimerDisplayFormat, setRestTimerDisplayFormat] = useState<RestTimerDisplayFormat>('seconds');
+  const [defaultRestSeconds, setDefaultRestSeconds] = useState(() => formatRestTimerInput(90, 'seconds'));
   const { refresh } = useAppBootstrap();
+  const defaultRestInputLabel =
+    restTimerDisplayFormat === 'minutes_seconds' ? 'Descanso padrão (MM:SS)' : 'Descanso padrão (segundos)';
+  const defaultRestInputPlaceholder = restTimerDisplayFormat === 'minutes_seconds' ? '01:30' : '90';
+
+  const handleRestTimerDisplayFormatSelect = (nextFormat: RestTimerDisplayFormat) => {
+    if (nextFormat === restTimerDisplayFormat) {
+      return;
+    }
+
+    const parsedSeconds = parseRestTimerInputSeconds(defaultRestSeconds, restTimerDisplayFormat);
+    setRestTimerDisplayFormat(nextFormat);
+    setDefaultRestSeconds(formatRestTimerInput(parsedSeconds, nextFormat));
+  };
+
+  const handleDefaultRestEndEditing = (value: string) => {
+    const parsedSeconds = parseRestTimerInputSeconds(value, restTimerDisplayFormat);
+    setDefaultRestSeconds(formatRestTimerInput(parsedSeconds, restTimerDisplayFormat));
+  };
 
   const handleContinue = () => {
     completeOnboarding({
       displayName,
       unitSystem,
       weekStartsOn,
-      defaultRestSeconds: parseDefaultRestSeconds(defaultRestSeconds),
+      defaultRestSeconds: parseRestTimerInputSeconds(defaultRestSeconds, restTimerDisplayFormat),
+      restTimerDisplayFormat,
     });
     refresh();
     router.replace(routes.home());
@@ -71,9 +70,6 @@ export default function OnboardingScreen() {
       scroll
       keyboardAware
       measuredFocusScreenName="onboarding"
-      onScroll={handleScrollViewScroll}
-      scrollEventThrottle={16}
-      scrollRef={scrollRef}
       contentContainerStyle={styles.content}
       testID="screen-onboarding">
       <View style={styles.hero}>
@@ -99,7 +95,7 @@ export default function OnboardingScreen() {
         </View>
       </Card>
 
-      <Card>
+      <Card testID="card-onboarding-preferences">
         <Text style={styles.cardTitle}>Preferências iniciais</Text>
 
         <View style={styles.preferenceGroup}>
@@ -132,19 +128,32 @@ export default function OnboardingScreen() {
           </View>
         </View>
 
+        <View style={styles.preferenceGroup}>
+          <Text style={styles.preferenceLabel}>Formato do descanso</Text>
+          <View style={styles.segmentedRow}>
+            {restTimerDisplayFormatOptions.map((option) => (
+              <SegmentedOption
+                key={option.value}
+                label={option.label}
+                active={restTimerDisplayFormat === option.value}
+                onPress={() => handleRestTimerDisplayFormatSelect(option.value)}
+                testID={`btn-onboarding-rest-format-${option.value === 'minutes_seconds' ? 'minutes-seconds' : option.value}`}
+              />
+            ))}
+          </View>
+        </View>
+
         <View style={styles.restRow} testID="row-onboarding-default-rest">
-          <Text style={[styles.preferenceLabel, styles.restLabel]}>Descanso padrão (segundos)</Text>
-          <TextInput
-            accessibilityLabel="Descanso padrão (segundos)"
+          <Text style={[styles.preferenceLabel, styles.restLabel]}>{defaultRestInputLabel}</Text>
+          <RestTimerInput
+            accessibilityLabel={defaultRestInputLabel}
             keyboardType="number-pad"
+            measuredFocusId="onboarding-default-rest"
             value={defaultRestSeconds}
-            onChangeText={setDefaultRestSeconds}
-            onFocus={() => revealFocusable('onboarding-default-rest')}
-            onBlur={cancelMeasuredFocusReveal}
-            onLayout={registerFocusableLayout('onboarding-default-rest')}
-            placeholder="90"
+            onChangeText={(value) => setDefaultRestSeconds(normalizeRestTimerInput(value, restTimerDisplayFormat))}
+            onEndEditing={(event) => handleDefaultRestEndEditing(event.nativeEvent.text)}
+            placeholder={defaultRestInputPlaceholder}
             placeholderTextColor={colors.textMuted}
-            ref={registerFocusable('onboarding-default-rest')}
             selectionColor={colors.primary}
             style={styles.restInput}
             testID="input-onboarding-default-rest-seconds"

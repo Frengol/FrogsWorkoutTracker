@@ -5,18 +5,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import {
   Pressable,
-  ScrollView,
   StyleSheet,
   Switch,
   Text,
-  useWindowDimensions,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { exportRoutineJson } from '@/src/modules/data-transfer/service';
 import { consumePendingExerciseSelection } from '@/src/modules/exercises/creation-context';
 import { getExerciseById, listExercises } from '@/src/modules/exercises/service';
+import {
+  countRoutineTargetSets,
+  hasRoutineWarmup,
+  normalizeRoutineSetTypes,
+  routineSetTypeCycle,
+} from '@/src/modules/routines/set-types';
 import { deleteRoutine, getRoutineDetails, listRoutineFolders, saveRoutine } from '@/src/modules/routines/service';
 import {
   formatKilometersInputFromMeters,
@@ -39,8 +42,7 @@ import { useAppDialog } from '@/src/shared/design/app-dialog';
 import { colors, radii, spacing, typography } from '@/src/shared/design/tokens';
 import { AppScreen, Card, Field, HeaderIconButton, PrimaryButton, ScreenHeader, SecondaryButton } from '@/src/shared/design/ui';
 import { routes } from '@/src/shared/navigation/routes';
-import { Equipment, MuscleGroup, RoutineComposerInput } from '@/src/shared/types/domain';
-import { useKeyboardHeight, useMeasuredScrollViewFocus } from '@/src/shared/utils/keyboard';
+import { Equipment, MuscleGroup, RoutineComposerInput, RoutineSetType } from '@/src/shared/types/domain';
 
 type EditorExercise = RoutineComposerInput['exercises'][number] & {
   localId: string;
@@ -61,6 +63,48 @@ const normalizeDecimalInput = (value: string) => {
   return decimalParts.length > 0 ? `${integerPart}.${decimalParts.join('')}` : integerPart;
 };
 
+const resizeSetTypesToTargetSets = (setTypes: RoutineSetType[], targetSets: number): RoutineSetType[] => {
+  const targetSetCount = Math.max(1, Math.trunc(targetSets));
+  const nextSetTypes = [...setTypes];
+  let nonWarmupCount = nextSetTypes.filter((type) => type !== 'warmup').length;
+
+  for (let index = nextSetTypes.length - 1; index >= 0 && nonWarmupCount > targetSetCount; index -= 1) {
+    if (nextSetTypes[index] !== 'warmup') {
+      nextSetTypes.splice(index, 1);
+      nonWarmupCount -= 1;
+    }
+  }
+
+  while (nonWarmupCount < targetSetCount) {
+    nextSetTypes.push('normal');
+    nonWarmupCount += 1;
+  }
+
+  return nextSetTypes;
+};
+
+const applyWarmupSwitch = (setTypes: RoutineSetType[], warmupEnabled: boolean): RoutineSetType[] => {
+  if (warmupEnabled) {
+    return setTypes.some((type) => type === 'warmup') ? setTypes : ['warmup', ...setTypes];
+  }
+
+  const nextSetTypes = setTypes.filter((type) => type !== 'warmup');
+  return nextSetTypes.length > 0 ? nextSetTypes : ['normal'];
+};
+
+const getRoutineSetTypeLabel = (setTypes: RoutineSetType[], setIndex: number) => {
+  const type = setTypes[setIndex];
+  if (type === 'warmup') {
+    return 'A';
+  }
+  if (type === 'failure') {
+    return 'F';
+  }
+
+  const normalOccurrence = setTypes.slice(0, setIndex + 1).filter((currentType) => currentType === 'normal').length;
+  return String(normalOccurrence);
+};
+
 const createEditorExercise = ({
   exerciseId,
   exerciseName,
@@ -77,6 +121,7 @@ const createEditorExercise = ({
   privateLink = '',
   supersetGroup = '',
   warmupEnabled = false,
+  setTypes,
 }: {
   exerciseId: string;
   exerciseName: string;
@@ -93,16 +138,26 @@ const createEditorExercise = ({
   privateLink?: string;
   supersetGroup?: string;
   warmupEnabled?: boolean;
+  setTypes?: unknown;
 }): EditorExercise => {
   const cardioExercise = isCardioExercise({ muscleGroup });
+  const normalizedSetTypes = normalizeRoutineSetTypes({
+    setTypes,
+    targetSets,
+    warmupEnabled,
+    isCardio: cardioExercise,
+  });
+  const normalizedTargetSets = countRoutineTargetSets(normalizedSetTypes);
+
   return {
     localId: `${exerciseId}-${Math.random().toString(36).slice(2, 8)}`,
     exerciseId,
     exerciseName,
     muscleGroup,
     equipment,
-    targetSets: cardioExercise ? 1 : targetSets,
-    targetSetsInput: String(cardioExercise ? 1 : targetSets),
+    targetSets: cardioExercise ? 1 : normalizedTargetSets,
+    targetSetsInput: String(cardioExercise ? 1 : normalizedTargetSets),
+    setTypes: normalizedSetTypes,
     targetRepsLabel: cardioExercise ? '' : targetRepsLabel,
     restSeconds: cardioExercise ? 0 : restSeconds,
     restSecondsInput: String(cardioExercise ? 0 : restSeconds),
@@ -117,7 +172,7 @@ const createEditorExercise = ({
     note,
     privateLink,
     supersetGroup,
-    warmupEnabled: cardioExercise ? false : warmupEnabled,
+    warmupEnabled: cardioExercise ? false : hasRoutineWarmup(normalizedSetTypes),
   };
 };
 
@@ -126,27 +181,11 @@ const normalizeNumericInput = (value: string) => value.replace(/\D+/g, '');
 export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
   const navigation = useNavigation();
   const dialog = useAppDialog();
-  const insets = useSafeAreaInsets();
-  const { height: viewportHeight } = useWindowDimensions();
   const details = routineId ? getRoutineDetails(routineId) : null;
 
   const initialExerciseCountRef = useRef(details?.exercises.length ?? 0);
   const allowSaveNavigationRef = useRef(false);
   const routineEditorContextIdRef = useRef(routineId ? `routine-editor:${routineId}` : 'routine-editor:new');
-  const scrollRef = useRef<ScrollView | null>(null);
-  const keyboardHeight = useKeyboardHeight(true);
-  const {
-    handleScrollViewScroll,
-    registerFocusable,
-    registerFocusableLayout,
-    revealFocusable,
-  } = useMeasuredScrollViewFocus({
-    scrollRef,
-    viewportHeight,
-    keyboardHeight,
-    safeAreaBottom: insets.bottom,
-    screenName: 'routine-editor',
-  });
 
   const [exerciseSearch, setExerciseSearch] = useState('');
   const [, setCatalogTick] = useState(0);
@@ -173,6 +212,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
         privateLink: exercise.private_link ?? '',
         supersetGroup: exercise.superset_group ?? '',
         warmupEnabled: exercise.warmup_enabled === 1,
+        setTypes: exercise.set_type_sequence_json,
       }),
     ) ?? [],
   );
@@ -239,6 +279,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
         exercises: selectedExercises.map((exercise) => ({
           exerciseId: exercise.exerciseId,
           targetSets: exercise.targetSets,
+          setTypes: exercise.setTypes,
           targetRepsLabel: exercise.targetRepsLabel,
           restSeconds: exercise.restSeconds,
           cardioDurationSeconds: exercise.cardioDurationSeconds ?? null,
@@ -283,15 +324,6 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
 
   const hasUnsavedChanges =
     Object.keys(dirtyFields).length > 0 || selectedExercises.length !== initialExerciseCountRef.current;
-
-  const getRoutineFieldFocusProps = useCallback(
-    (fieldId: string) => ({
-      inputRef: registerFocusable(fieldId),
-      onFocus: () => revealFocusable(fieldId),
-      onLayout: registerFocusableLayout(fieldId),
-    }),
-    [registerFocusable, registerFocusableLayout, revealFocusable],
-  );
 
   const handleBack = async () => {
     if (!hasUnsavedChanges) {
@@ -401,9 +433,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
     <AppScreen
       scroll
       keyboardAware
-      onScroll={handleScrollViewScroll}
-      scrollEventThrottle={16}
-      scrollRef={scrollRef}
+      measuredFocusScreenName="routine-editor"
       testID="screen-routine-editor">
       <ScreenHeader
         eyebrow="Treino salvo"
@@ -452,7 +482,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
               label="Nome do treino"
               value={value}
               onChangeText={onChange}
-              {...getRoutineFieldFocusProps('routine-name')}
+              measuredFocusId="routine-name"
               placeholder="Ex.: Superior A"
             />
           )}
@@ -465,7 +495,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
               label="Descrição"
               value={value}
               onChangeText={onChange}
-              {...getRoutineFieldFocusProps('routine-description')}
+              measuredFocusId="routine-description"
               placeholder="Objetivo, bloco ou instruções gerais"
               multiline
               testID="input-routine-editor-description"
@@ -515,7 +545,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
               label="Nova pasta"
               value={folderName}
               onChangeText={(value) => setValue('folderName', value)}
-              {...getRoutineFieldFocusProps('routine-folder-new')}
+              measuredFocusId="routine-folder-new"
               placeholder="Digite o nome da nova pasta"
               testID="input-routine-editor-folder-new"
             />
@@ -528,7 +558,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
           label="Adicionar exercício"
           value={exerciseSearch}
           onChangeText={setExerciseSearch}
-          {...getRoutineFieldFocusProps('routine-search')}
+          measuredFocusId="routine-search"
           placeholder="Digite aqui o exercício desejado"
           testID="input-routine-editor-search"
         />
@@ -609,7 +639,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                       label="Velocidade"
                       keyboardType="decimal-pad"
                       value={exercise.cardioSpeedInput}
-                      {...getRoutineFieldFocusProps(`routine-cardio-speed-${exercise.localId}`)}
+                      measuredFocusId={`routine-cardio-speed-${exercise.localId}`}
                       onChangeText={(value) => {
                         const sanitizedValue = normalizeDecimalInput(value);
                         setSelectedExercises((current) =>
@@ -632,7 +662,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                   <Field
                     label="Duração (HH:MM)"
                     value={exercise.cardioDurationInput}
-                    {...getRoutineFieldFocusProps(`routine-cardio-duration-${exercise.localId}`)}
+                    measuredFocusId={`routine-cardio-duration-${exercise.localId}`}
                     onChangeText={(value) =>
                       setSelectedExercises((current) =>
                         current.map((item) =>
@@ -669,7 +699,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                       label="Velocidade"
                       keyboardType="decimal-pad"
                       value={exercise.cardioSpeedInput}
-                      {...getRoutineFieldFocusProps(`routine-cardio-speed-${exercise.localId}`)}
+                      measuredFocusId={`routine-cardio-speed-${exercise.localId}`}
                       onChangeText={(value) => {
                         const sanitizedValue = normalizeDecimalInput(value);
                         setSelectedExercises((current) =>
@@ -696,7 +726,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                     label="Distância (km)"
                     keyboardType="decimal-pad"
                     value={exercise.cardioDistanceInput}
-                    {...getRoutineFieldFocusProps(`routine-cardio-distance-${exercise.localId}`)}
+                    measuredFocusId={`routine-cardio-distance-${exercise.localId}`}
                     onChangeText={(value) => {
                       const sanitizedValue = normalizeKilometersInput(value);
                       setSelectedExercises((current) =>
@@ -735,7 +765,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                       label="Elevação / nível"
                       keyboardType="decimal-pad"
                       value={exercise.cardioElevationInput}
-                      {...getRoutineFieldFocusProps(`routine-cardio-elevation-${exercise.localId}`)}
+                      measuredFocusId={`routine-cardio-elevation-${exercise.localId}`}
                       onChangeText={(value) => {
                         const sanitizedValue = normalizeDecimalInput(value);
                         setSelectedExercises((current) =>
@@ -760,7 +790,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                 <Field
                   label="Nota do exercício"
                   value={exercise.note}
-                  {...getRoutineFieldFocusProps(`routine-note-${exercise.localId}`)}
+                  measuredFocusId={`routine-note-${exercise.localId}`}
                   onChangeText={(value) =>
                     setSelectedExercises((current) =>
                       current.map((item) => (item.localId === exercise.localId ? { ...item, note: value } : item)),
@@ -777,7 +807,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                     label="Séries"
                     keyboardType="number-pad"
                     value={exercise.targetSetsInput}
-                    {...getRoutineFieldFocusProps(`routine-sets-${exercise.localId}`)}
+                    measuredFocusId={`routine-sets-${exercise.localId}`}
                     onChangeText={(value) => {
                       const sanitizedValue = normalizeNumericInput(value);
                       setSelectedExercises((current) =>
@@ -786,7 +816,12 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                             ? {
                                 ...item,
                                 targetSetsInput: sanitizedValue,
-                                ...(sanitizedValue ? { targetSets: Number(sanitizedValue) } : {}),
+                                ...(sanitizedValue
+                                  ? {
+                                      targetSets: Number(sanitizedValue),
+                                      setTypes: resizeSetTypesToTargetSets(item.setTypes ?? ['normal'], Number(sanitizedValue)),
+                                    }
+                                  : {}),
                               }
                             : item,
                         ),
@@ -798,7 +833,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                   <Field
                     label="Meta"
                     value={exercise.targetRepsLabel}
-                    {...getRoutineFieldFocusProps(`routine-target-${exercise.localId}`)}
+                    measuredFocusId={`routine-target-${exercise.localId}`}
                     onChangeText={(value) =>
                       setSelectedExercises((current) =>
                         current.map((item) =>
@@ -813,7 +848,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                     label="Descanso"
                     keyboardType="number-pad"
                     value={exercise.restSecondsInput}
-                    {...getRoutineFieldFocusProps(`routine-rest-${exercise.localId}`)}
+                    measuredFocusId={`routine-rest-${exercise.localId}`}
                     onChangeText={(value) => {
                       const sanitizedValue = normalizeNumericInput(value);
                       setSelectedExercises((current) =>
@@ -833,10 +868,64 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                   />
                 </View>
 
+                <View style={styles.setTypeGroup}>
+                  <Text style={styles.setTypeLabel}>Tipos de série</Text>
+                  <View style={styles.setTypeChips}>
+                    {(exercise.setTypes ?? ['normal']).map((setType, setIndex) => (
+                      <Pressable
+                        key={`${exercise.localId}-set-type-${setIndex}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Alterar tipo da série ${setIndex + 1} de ${exercise.exerciseName}`}
+                        testID={`btn-routine-editor-set-type-${exercise.localId}-${setIndex}`}
+                        onPress={() =>
+                          setSelectedExercises((current) =>
+                            current.map((item) => {
+                              if (item.localId !== exercise.localId) {
+                                return item;
+                              }
+
+                              const nextSetTypes = [...(item.setTypes ?? ['normal'])];
+                              const currentType = nextSetTypes[setIndex] ?? 'normal';
+                              nextSetTypes[setIndex] =
+                                routineSetTypeCycle[(routineSetTypeCycle.indexOf(currentType) + 1) % routineSetTypeCycle.length];
+                              const normalizedSetTypes = normalizeRoutineSetTypes({
+                                setTypes: nextSetTypes,
+                                targetSets: item.targetSets,
+                                warmupEnabled: item.warmupEnabled,
+                              });
+                              const targetSets = countRoutineTargetSets(normalizedSetTypes);
+
+                              return {
+                                ...item,
+                                targetSets,
+                                targetSetsInput: String(targetSets),
+                                setTypes: normalizedSetTypes,
+                                warmupEnabled: hasRoutineWarmup(normalizedSetTypes),
+                              };
+                            }),
+                          )
+                        }
+                        style={[
+                          styles.setTypeChip,
+                          setType === 'warmup' ? styles.setTypeChipWarmup : null,
+                          setType === 'failure' ? styles.setTypeChipFailure : null,
+                        ]}>
+                        <Text
+                          style={[
+                            styles.setTypeChipText,
+                            setType === 'warmup' || setType === 'failure' ? styles.setTypeChipTextActive : null,
+                          ]}>
+                          {getRoutineSetTypeLabel(exercise.setTypes ?? ['normal'], setIndex)}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+
                 <Field
                   label="Nota do exercício"
                   value={exercise.note}
-                  {...getRoutineFieldFocusProps(`routine-note-${exercise.localId}`)}
+                  measuredFocusId={`routine-note-${exercise.localId}`}
                   onChangeText={(value) =>
                     setSelectedExercises((current) =>
                       current.map((item) => (item.localId === exercise.localId ? { ...item, note: value } : item)),
@@ -850,7 +939,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                   <Field
                     label="Link privado"
                     value={exercise.privateLink}
-                    {...getRoutineFieldFocusProps(`routine-link-${exercise.localId}`)}
+                    measuredFocusId={`routine-link-${exercise.localId}`}
                     onChangeText={(value) =>
                       setSelectedExercises((current) =>
                         current.map((item) =>
@@ -865,7 +954,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                   <Field
                     label="Superset"
                     value={exercise.supersetGroup}
-                    {...getRoutineFieldFocusProps(`routine-superset-${exercise.localId}`)}
+                    measuredFocusId={`routine-superset-${exercise.localId}`}
                     onChangeText={(value) =>
                       setSelectedExercises((current) =>
                         current.map((item) =>
@@ -886,7 +975,13 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
                     onValueChange={(value) =>
                       setSelectedExercises((current) =>
                         current.map((item) =>
-                          item.localId === exercise.localId ? { ...item, warmupEnabled: value } : item,
+                          item.localId === exercise.localId
+                            ? {
+                                ...item,
+                                setTypes: applyWarmupSwitch(item.setTypes ?? ['normal'], value),
+                                warmupEnabled: value,
+                              }
+                            : item,
                         ),
                       )
                     }
@@ -943,6 +1038,45 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     gap: spacing.md,
+  },
+  setTypeGroup: {
+    gap: spacing.sm,
+  },
+  setTypeLabel: {
+    fontFamily: typography.bodySemi,
+    color: colors.text,
+    fontSize: 15,
+  },
+  setTypeChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  setTypeChip: {
+    width: 42,
+    height: 38,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  setTypeChipWarmup: {
+    borderColor: colors.primary,
+    backgroundColor: colors.surfaceAlt,
+  },
+  setTypeChipFailure: {
+    borderColor: colors.text,
+    backgroundColor: colors.panel,
+  },
+  setTypeChipText: {
+    fontFamily: typography.bodySemi,
+    color: colors.text,
+    fontSize: 14,
+  },
+  setTypeChipTextActive: {
+    color: colors.primary,
   },
   folderFieldGroup: {
     gap: spacing.sm,

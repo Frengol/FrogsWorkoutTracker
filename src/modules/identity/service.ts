@@ -9,9 +9,15 @@ import {
   writeAuditLog,
 } from '@/src/shared/db/database';
 import { nowIso } from '@/src/shared/utils/date';
+import {
+  DEFAULT_REST_TIMER_DISPLAY_FORMAT,
+  normalizeRestTimerDisplayFormat,
+} from '@/src/modules/workouts/rest-timer-display';
+import { RestTimerDisplayFormat } from '@/src/shared/types/domain';
 
 const experienceLevelSchema = z.enum(['beginner', 'intermediate', 'advanced']);
 const unitSystemSchema = z.enum(['metric', 'imperial']);
+const restTimerDisplayFormatSchema = z.enum(['seconds', 'minutes_seconds']);
 const reminderTimeSchema = z.string().trim().regex(/^\d{2}:\d{2}$/).or(z.literal(''));
 const ONBOARDING_DEFAULT_REST_SECONDS = 90;
 
@@ -20,6 +26,7 @@ const profileSettingsSchema = z.object({
   experienceLevel: experienceLevelSchema,
   unitSystem: unitSystemSchema,
   defaultRestSeconds: z.number().int().min(15).max(600),
+  restTimerDisplayFormat: restTimerDisplayFormatSchema,
   weekStartsOn: z.union([z.literal(0), z.literal(1)]),
   keepAwake: z.boolean(),
   restOverlayEnabled: z.boolean(),
@@ -56,6 +63,7 @@ export const getIdentitySnapshot = () => {
     preferences: preferences
       ? {
           defaultRestSeconds: preferences.default_rest_seconds,
+          restTimerDisplayFormat: normalizeRestTimerDisplayFormat(preferences.rest_timer_display_format),
           keepAwake: preferences.keep_awake === 1,
           restOverlayEnabled: preferences.rest_overlay_enabled === 1,
           weekStartsOn: preferences.week_starts_on,
@@ -91,11 +99,13 @@ export const completeOnboarding = ({
   unitSystem,
   weekStartsOn,
   defaultRestSeconds,
+  restTimerDisplayFormat = DEFAULT_REST_TIMER_DISPLAY_FORMAT,
 }: {
   displayName: string;
   unitSystem: 'metric' | 'imperial';
   weekStartsOn: 0 | 1;
   defaultRestSeconds: number;
+  restTimerDisplayFormat?: RestTimerDisplayFormat;
 }) => {
   const user = getAppUser();
   const preferences = getUserPreferences();
@@ -124,11 +134,12 @@ export const completeOnboarding = ({
     database.runSync(
       `
         UPDATE user_preferences
-        SET default_rest_seconds = ?, week_starts_on = ?, updated_at = ?
+        SET default_rest_seconds = ?, week_starts_on = ?, rest_timer_display_format = ?, updated_at = ?
         WHERE id = ?
       `,
       parsedDefaultRestSeconds,
       weekStartsOn,
+      normalizeRestTimerDisplayFormat(restTimerDisplayFormat),
       timestamp,
       preferences.id,
     );
@@ -143,6 +154,7 @@ export const completeOnboarding = ({
     unitSystem,
     weekStartsOn,
     defaultRestSeconds: parsedDefaultRestSeconds,
+    restTimerDisplayFormat: normalizeRestTimerDisplayFormat(restTimerDisplayFormat),
   });
 };
 
@@ -237,13 +249,14 @@ export const saveLocalProfileSettings = (input: z.input<typeof profileSettingsSc
     database.runSync(
       `
         UPDATE user_preferences
-        SET default_rest_seconds = ?, keep_awake = ?, rest_overlay_enabled = ?, week_starts_on = ?, updated_at = ?
+        SET default_rest_seconds = ?, keep_awake = ?, rest_overlay_enabled = ?, week_starts_on = ?, rest_timer_display_format = ?, updated_at = ?
         WHERE id = ?
       `,
       parsed.defaultRestSeconds,
       parsed.keepAwake ? 1 : 0,
       parsed.restOverlayEnabled ? 1 : 0,
       parsed.weekStartsOn,
+      parsed.restTimerDisplayFormat,
       timestamp,
       preferences.id,
     );

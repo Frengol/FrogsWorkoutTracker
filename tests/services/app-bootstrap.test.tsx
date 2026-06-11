@@ -39,6 +39,7 @@ const Consumer = () => {
       <Text testID="bootstrap-ready">{String(bootstrap.ready)}</Text>
       <Text testID="bootstrap-name">{bootstrap.displayName}</Text>
       <Text testID="bootstrap-onboarding">{String(bootstrap.onboardingCompleted)}</Text>
+      <Text testID="bootstrap-rest-format">{bootstrap.restTimerDisplayFormat}</Text>
       <Pressable testID="btn-bootstrap-refresh" onPress={bootstrap.refresh}>
         <Text>refresh</Text>
       </Pressable>
@@ -65,6 +66,9 @@ describe('AppBootstrapProvider', () => {
         displayName: 'Ana Local',
         onboardingCompleted: true,
       },
+      preferences: {
+        restTimerDisplayFormat: 'minutes_seconds',
+      },
     });
   });
 
@@ -78,6 +82,7 @@ describe('AppBootstrapProvider', () => {
     await waitFor(() => expect(screen.getByTestId('bootstrap-ready').props.children).toBe('true'));
     expect(screen.getByTestId('bootstrap-name').props.children).toBe('Ana Local');
     expect(screen.getByTestId('bootstrap-onboarding').props.children).toBe('true');
+    expect(screen.getByTestId('bootstrap-rest-format').props.children).toBe('minutes_seconds');
     expect(bootstrapIdentity).toHaveBeenCalledTimes(1);
     expect(initializeLocalNotifications).toHaveBeenCalledTimes(1);
     expect(syncWorkoutReminderNotifications).toHaveBeenCalledTimes(1);
@@ -112,11 +117,15 @@ describe('AppBootstrapProvider', () => {
         displayName: 'Bruno',
         onboardingCompleted: false,
       },
+      preferences: {
+        restTimerDisplayFormat: 'seconds',
+      },
     });
 
     fireEvent.press(screen.getByTestId('btn-bootstrap-refresh'));
 
     await waitFor(() => expect(screen.getByTestId('bootstrap-name').props.children).toBe('Bruno'));
     expect(screen.getByTestId('bootstrap-onboarding').props.children).toBe('false');
+    expect(screen.getByTestId('bootstrap-rest-format').props.children).toBe('seconds');
   });
 });

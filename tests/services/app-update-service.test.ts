@@ -114,13 +114,58 @@ describe('app update service', () => {
 
   it('starts and completes the flexible Play update flow through the native module', async () => {
     await expect(startAppUpdate()).resolves.toEqual({
-      status: 'available',
+      status: 'downloading',
       availableVersionCode: 6,
     });
     expect(nativeModule().startFlexibleUpdate).toHaveBeenCalledTimes(1);
 
     await expect(completeAppUpdate()).resolves.toEqual({ status: 'installing' });
     expect(nativeModule().completeUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows downloading immediately while the native flexible update flow starts', async () => {
+    nativeModule().checkForUpdate.mockResolvedValueOnce({
+      supported: true,
+      updateAvailability: 'available',
+      installStatus: 'unknown',
+      availableVersionCode: 6,
+    });
+    await checkForUpdate();
+
+    let resolveStartUpdate: (value: unknown) => void = () => undefined;
+    nativeModule().startFlexibleUpdate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveStartUpdate = resolve;
+      }),
+    );
+    const seenStates: unknown[] = [];
+    const unsubscribe = subscribeAppUpdateState((state) => {
+      seenStates.push(state);
+    });
+
+    const startPromise = startAppUpdate();
+
+    expect(getAppUpdateState()).toEqual({
+      status: 'downloading',
+      availableVersionCode: 6,
+    });
+    expect(seenStates).toContainEqual({
+      status: 'downloading',
+      availableVersionCode: 6,
+    });
+
+    resolveStartUpdate({
+      supported: true,
+      updateAvailability: 'available',
+      installStatus: 'pending',
+      availableVersionCode: 6,
+    });
+    await expect(startPromise).resolves.toEqual({
+      status: 'downloading',
+      availableVersionCode: 6,
+    });
+
+    unsubscribe();
   });
 
   it('updates state from native Play Core progress events', () => {
@@ -131,6 +176,17 @@ describe('app update service', () => {
     const emitUpdateEvent = mockNativeUpdateListeners.get('onAppUpdateStateChanged');
 
     expect(emitUpdateEvent).toBeTruthy();
+
+    emitUpdateEvent?.({
+      supported: true,
+      updateAvailability: 'available',
+      installStatus: 'pending',
+      availableVersionCode: 6,
+    });
+    expect(getAppUpdateState()).toEqual({
+      status: 'downloading',
+      availableVersionCode: 6,
+    });
 
     emitUpdateEvent?.({
       supported: true,
@@ -170,6 +226,7 @@ describe('app update service', () => {
     });
     expect(seenStates).toEqual(
       expect.arrayContaining([
+        { status: 'downloading', availableVersionCode: 6 },
         {
           status: 'downloading',
           availableVersionCode: 6,

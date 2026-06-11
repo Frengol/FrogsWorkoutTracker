@@ -1,6 +1,12 @@
 import { database, createEntityBase, writeAuditLog } from '@/src/shared/db/database';
 import { RoutineComposerInput } from '@/src/shared/types/domain';
 import { nowIso } from '@/src/shared/utils/date';
+import {
+  countRoutineTargetSets,
+  hasRoutineWarmup,
+  normalizeRoutineSetTypes,
+  stringifyRoutineSetTypes,
+} from '@/src/modules/routines/set-types';
 
 type DeleteRoutineFolderMode = 'keep_routines' | 'delete_routines';
 
@@ -125,6 +131,7 @@ export const getRoutineDetails = (routineId: string) => {
     private_link: string | null;
     superset_group: string | null;
     warmup_enabled: number;
+    set_type_sequence_json: string | null;
   }>(
     `
       SELECT
@@ -143,7 +150,8 @@ export const getRoutineDetails = (routineId: string) => {
         re.note,
         re.private_link,
         re.superset_group,
-        re.warmup_enabled
+        re.warmup_enabled,
+        re.set_type_sequence_json
       FROM routine_exercises re
       JOIN exercises e ON e.id = re.exercise_id
       WHERE re.routine_id = ? AND re.deleted_at IS NULL
@@ -209,13 +217,19 @@ export const saveRoutine = (input: RoutineComposerInput, routineId?: string) => 
   const effectiveRoutineId = routineId ?? entityBase.id;
   input.exercises.forEach((exercise, index) => {
     const base = createEntityBase();
+    const setTypes = normalizeRoutineSetTypes({
+      setTypes: exercise.setTypes,
+      targetSets: exercise.targetSets,
+      warmupEnabled: exercise.warmupEnabled,
+      isCardio: exercise.cardioDurationSeconds != null || exercise.cardioDistanceMeters != null,
+    });
     database.runSync(
       `
         INSERT INTO routine_exercises (
           id, created_at, updated_at, deleted_at, version, schema_version, remote_id, sync_state, last_exported_at, origin_device_id,
           routine_id, exercise_id, sort_order, target_sets, target_reps_label, rest_seconds, cardio_duration_seconds, cardio_distance_meters, cardio_speed, cardio_elevation,
-          note, private_link, superset_group, warmup_enabled
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          note, private_link, superset_group, warmup_enabled, set_type_sequence_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       base.id,
       base.createdAt,
@@ -230,7 +244,7 @@ export const saveRoutine = (input: RoutineComposerInput, routineId?: string) => 
       effectiveRoutineId,
       exercise.exerciseId,
       index,
-      exercise.targetSets,
+      countRoutineTargetSets(setTypes),
       exercise.targetRepsLabel,
       exercise.restSeconds,
       exercise.cardioDurationSeconds ?? null,
@@ -240,7 +254,8 @@ export const saveRoutine = (input: RoutineComposerInput, routineId?: string) => 
       exercise.note.trim(),
       exercise.privateLink.trim(),
       exercise.supersetGroup.trim(),
-      exercise.warmupEnabled ? 1 : 0,
+      hasRoutineWarmup(setTypes) ? 1 : 0,
+      stringifyRoutineSetTypes(setTypes),
     );
   });
 
@@ -276,6 +291,11 @@ export const duplicateRoutine = (routineId: string) => {
         privateLink: exercise.private_link ?? '',
         supersetGroup: exercise.superset_group ?? '',
         warmupEnabled: exercise.warmup_enabled === 1,
+        setTypes: normalizeRoutineSetTypes({
+          setTypes: exercise.set_type_sequence_json,
+          targetSets: exercise.target_sets,
+          warmupEnabled: exercise.warmup_enabled === 1,
+        }),
       })),
     },
     undefined,

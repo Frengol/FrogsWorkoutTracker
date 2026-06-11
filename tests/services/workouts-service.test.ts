@@ -471,6 +471,7 @@ describe('workouts service', () => {
           privateLink: '',
           supersetGroup: 'A',
           warmupEnabled: true,
+          setTypes: ['warmup', 'normal', 'failure'],
         },
       ],
     });
@@ -572,6 +573,7 @@ describe('workouts service', () => {
           targetSets: 1,
           targetRepsLabel: '8-10',
           warmupEnabled: false,
+          setTypes: ['normal'],
         }),
       ],
     });
@@ -710,6 +712,32 @@ describe('workouts service', () => {
     });
   });
 
+  it('suggests routine updates when only the saved set type sequence changes', () => {
+    mockWorkoutLiveModelQueries({
+      setsByWorkoutExerciseId: {
+        'we-1': [
+          createSetRow({ id: 'set-1', workout_exercise_id: 'we-1', set_index: 0, type: 'normal' }),
+          createSetRow({ id: 'set-2', workout_exercise_id: 'we-1', set_index: 1, type: 'failure' }),
+        ],
+      },
+    });
+    (getRoutineDetails as jest.Mock).mockReturnValue(
+      createRoutineDetails([
+        createRoutineExercise({
+          target_sets: 2,
+          warmup_enabled: 0,
+          set_type_sequence_json: JSON.stringify(['normal', 'normal']),
+        }),
+      ]),
+    );
+
+    expect(getRoutineUpdateSuggestionForWorkout('workout-routine')).toEqual({
+      routineId: 'routine-1',
+      routineName: 'Push Day',
+      changedExercisesCount: 1,
+    });
+  });
+
   it('updates the source routine from a completed workout while preserving routine metadata', () => {
     mockWorkoutLiveModelQueries({
       exercises: [
@@ -723,7 +751,7 @@ describe('workouts service', () => {
         'we-1': [
           createSetRow({ id: 'set-warmup', workout_exercise_id: 'we-1', set_index: 0, type: 'warmup', reps: 12 }),
           createSetRow({ id: 'set-1', workout_exercise_id: 'we-1', set_index: 1, reps: 10 }),
-          createSetRow({ id: 'set-2', workout_exercise_id: 'we-1', set_index: 2, reps: 8 }),
+          createSetRow({ id: 'set-2', workout_exercise_id: 'we-1', set_index: 2, type: 'failure', reps: 8 }),
         ],
       },
     });
@@ -750,6 +778,7 @@ describe('workouts service', () => {
             privateLink: '',
             supersetGroup: 'A',
             warmupEnabled: true,
+            setTypes: ['warmup', 'normal', 'failure'],
           },
         ],
       },
@@ -781,6 +810,7 @@ describe('workouts service', () => {
         note: 'Controle',
         superset_group: '',
         warmup_enabled: 1,
+        set_type_sequence_json: JSON.stringify(['warmup', 'normal', 'failure']),
       },
     ]);
 
@@ -831,6 +861,10 @@ describe('workouts service', () => {
       '60 kg x 8',
       '',
     );
+    const setEntryCalls = (database.runSync as jest.Mock).mock.calls.filter(([sql]) =>
+      String(sql).includes('INSERT INTO set_entries'),
+    );
+    expect(setEntryCalls.map((call) => call[13])).toEqual(['warmup', 'normal', 'failure']);
     expect(writeAuditLog).toHaveBeenCalledWith('workout', 'entity-1', 'started_from_routine', { routineId: 'routine-1' });
   });
 

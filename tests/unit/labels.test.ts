@@ -33,6 +33,7 @@ describe('labels', () => {
     expect(getMuscleGroupLabel('quads')).toBe('Quadríceps');
     expect(getMuscleGroupLabel('hamstrings')).toBe('Posterior');
     expect(getMuscleGroupLabel('glutes')).toBe('Glúteos');
+    expect(getMuscleGroupLabel('adductors')).toBe('Adutores');
     expect(getMuscleGroupLabel('calves')).toBe('Panturrilhas');
     expect(getMuscleGroupLabel('core')).toBe('Abdômen');
     expect(getMuscleGroupLabel('forearms')).toBe('Antebraço');
@@ -84,6 +85,7 @@ describe('labels', () => {
     expect(getAnalyticsPeriodLabel('7d')).toBe('7d');
     expect(getAnalyticsPeriodLabel('30d')).toBe('30d');
     expect(getAnalyticsPeriodLabel('3m')).toBe('3m');
+    expect(getAnalyticsPeriodLabel('6m')).toBe('6m');
     expect(getAnalyticsPeriodLabel('1y')).toBe('1a');
     expect(getAnalyticsPeriodLabel('all')).toBe('Tudo');
     expect(getAnalyticsPeriodLabel('3y')).toBe('3a');

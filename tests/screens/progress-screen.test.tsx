@@ -214,8 +214,13 @@ describe('ProgressScreen', () => {
     expect(screen.getByText('1a')).toBeTruthy();
     expect(screen.getByText('Tudo')).toBeTruthy();
     expect(screen.queryByText('all')).toBeNull();
+    expect(screen.getByTestId('btn-progress-period-6m')).toBeTruthy();
     expect(screen.getByText('23/03 a 29/03')).toBeTruthy();
     expect(screen.getByTestId('progress-calendar-cell-2026-03-26')).toBeTruthy();
+
+    const renderedTree = JSON.stringify(screen.toJSON());
+    expect(renderedTree.indexOf('btn-progress-period-3m')).toBeLessThan(renderedTree.indexOf('btn-progress-period-6m'));
+    expect(renderedTree.indexOf('btn-progress-period-6m')).toBeLessThan(renderedTree.indexOf('btn-progress-period-1y'));
   });
 
   it('shows validation feedback for an invalid quick weight', () => {
@@ -588,6 +593,17 @@ describe('ProgressScreen', () => {
 
     fireEvent.press(screen.getByTestId('btn-progress-period-7d'));
     expect(screen.queryByText('Peso corporal salvo.')).toBeNull();
+  });
+
+  it('applies the six-month period to overview, exercise, muscle and body snapshots', () => {
+    const screen = renderScreen(<ProgressScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-progress-period-6m'));
+
+    expect(getOverviewAnalyticsSnapshot).toHaveBeenCalledWith('6m', expect.any(Object));
+    expect(listExerciseAnalytics).toHaveBeenCalledWith('6m');
+    expect(getMuscleAnalyticsSnapshot).toHaveBeenCalledWith('6m');
+    expect(getBodyProgressSnapshot).toHaveBeenCalledWith('6m');
   });
 
   it('saves an empty full measurement, renders null body fields safely and keeps the history card clean', () => {

@@ -25,10 +25,30 @@ export default function HomeScreen() {
     'availableVersionCode' in appUpdateState && typeof appUpdateState.availableVersionCode === 'number'
       ? appUpdateState.availableVersionCode
       : -1;
+  const appUpdateDownloadPercent =
+    appUpdateState.status === 'downloading' &&
+    typeof appUpdateState.bytesDownloaded === 'number' &&
+    typeof appUpdateState.totalBytesToDownload === 'number' &&
+    appUpdateState.totalBytesToDownload > 0
+      ? Math.min(100, Math.max(0, Math.round((appUpdateState.bytesDownloaded / appUpdateState.totalBytesToDownload) * 100)))
+      : null;
   const shouldShowAppUpdateNotice =
-    (appUpdateState.status === 'available' || appUpdateState.status === 'downloaded') &&
+    (appUpdateState.status === 'available' ||
+      appUpdateState.status === 'downloading' ||
+      appUpdateState.status === 'downloaded' ||
+      appUpdateState.status === 'installing') &&
     dismissedUpdateVersionCode !== updateVersionCode;
-  const appUpdateCtaLabel = appUpdateState.status === 'downloaded' ? 'Instalar agora' : 'Atualizar';
+  const appUpdateNoticeTitle =
+    appUpdateState.status === 'downloading'
+      ? 'Baixando...'
+      : appUpdateState.status === 'downloaded'
+        ? 'Atualização pronta para instalar'
+        : appUpdateState.status === 'installing'
+          ? 'Instalando...'
+          : 'Nova versão disponível';
+  const appUpdateCtaLabel =
+    appUpdateState.status === 'downloaded' ? 'Instalar agora' : appUpdateState.status === 'available' ? 'Atualizar' : '';
+  const canDismissAppUpdateNotice = appUpdateState.status === 'available' || appUpdateState.status === 'downloaded';
 
   useFocusEffect(
     useCallback(() => {
@@ -68,38 +88,55 @@ export default function HomeScreen() {
 
       {shouldShowAppUpdateNotice ? (
         <Card style={styles.appUpdateNoticeCard} testID="card-home-app-update">
-          <View style={styles.appUpdateNoticeRow}>
-            <Text numberOfLines={1} style={styles.appUpdateNoticeTitle}>
-              Nova versão disponível
-            </Text>
-            <View style={styles.appUpdateNoticeActions}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={appUpdateCtaLabel}
-                onPress={() => {
-                  if (appUpdateState.status === 'downloaded') {
-                    completeUpdate().catch(() => undefined);
-                    return;
-                  }
+          <View style={styles.appUpdateNoticeRow} testID="row-home-app-update">
+            <View style={styles.appUpdateNoticeTitleContainer} testID="view-home-app-update-title">
+              <Text numberOfLines={1} style={styles.appUpdateNoticeTitle}>
+                {appUpdateNoticeTitle}
+              </Text>
+              {appUpdateDownloadPercent !== null ? (
+                <View style={styles.appUpdateProgressRow}>
+                  <View style={styles.appUpdateProgressTrack} testID="bar-home-app-update-download">
+                    <View
+                      style={[styles.appUpdateProgressFill, { width: `${appUpdateDownloadPercent}%` }]}
+                      testID="bar-home-app-update-download-fill"
+                    />
+                  </View>
+                  <Text style={styles.appUpdateProgressText}>{appUpdateDownloadPercent}%</Text>
+                </View>
+              ) : null}
+            </View>
+            <View style={styles.appUpdateNoticeActions} testID="view-home-app-update-actions">
+              {appUpdateCtaLabel ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={appUpdateCtaLabel}
+                  onPress={() => {
+                    if (appUpdateState.status === 'downloaded') {
+                      completeUpdate().catch(() => undefined);
+                      return;
+                    }
 
-                  startUpdate().catch(() => undefined);
-                }}
-                style={({ pressed }) => [styles.appUpdateNoticeButton, pressed ? styles.appUpdateNoticeButtonPressed : null]}
-                testID={
-                  appUpdateState.status === 'downloaded'
-                    ? 'btn-home-app-update-complete'
-                    : 'btn-home-app-update-start'
-                }>
-                <Text style={styles.appUpdateNoticeButtonText}>{appUpdateCtaLabel}</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Fechar aviso de atualização"
-                onPress={() => setDismissedUpdateVersionCode(updateVersionCode)}
-                style={({ pressed }) => [styles.appUpdateDismissButton, pressed ? styles.appUpdateDismissButtonPressed : null]}
-                testID="btn-home-app-update-dismiss">
-                <Ionicons color={colors.textMuted} name="close" size={18} />
-              </Pressable>
+                    startUpdate().catch(() => undefined);
+                  }}
+                  style={({ pressed }) => [styles.appUpdateNoticeButton, pressed ? styles.appUpdateNoticeButtonPressed : null]}
+                  testID={
+                    appUpdateState.status === 'downloaded'
+                      ? 'btn-home-app-update-complete'
+                      : 'btn-home-app-update-start'
+                  }>
+                  <Text style={styles.appUpdateNoticeButtonText}>{appUpdateCtaLabel}</Text>
+                </Pressable>
+              ) : null}
+              {canDismissAppUpdateNotice ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Fechar aviso de atualização"
+                  onPress={() => setDismissedUpdateVersionCode(updateVersionCode)}
+                  style={({ pressed }) => [styles.appUpdateDismissButton, pressed ? styles.appUpdateDismissButtonPressed : null]}
+                  testID="btn-home-app-update-dismiss">
+                  <Ionicons color={colors.textMuted} name="close" size={18} />
+                </Pressable>
+              ) : null}
             </View>
           </View>
         </Card>
@@ -207,30 +244,65 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
   appUpdateNoticeCard: {
+    minHeight: 56,
+    justifyContent: 'center',
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
   },
   appUpdateNoticeRow: {
-    minHeight: 36,
+    minHeight: 40,
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.sm,
   },
-  appUpdateNoticeTitle: {
+  appUpdateNoticeTitleContainer: {
     flex: 1,
-    minWidth: 136,
+    minWidth: 0,
+    justifyContent: 'center',
+    paddingRight: spacing.xs,
+  },
+  appUpdateNoticeTitle: {
     fontFamily: typography.bodySemi,
     color: colors.text,
     fontSize: 14,
+    lineHeight: 20,
   },
-  appUpdateNoticeActions: {
+  appUpdateProgressRow: {
+    marginTop: spacing.xs,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
   },
+  appUpdateProgressTrack: {
+    flex: 1,
+    height: 5,
+    overflow: 'hidden',
+    borderRadius: radii.pill,
+    backgroundColor: colors.borderStrong,
+  },
+  appUpdateProgressFill: {
+    height: '100%',
+    borderRadius: radii.pill,
+    backgroundColor: colors.primary,
+  },
+  appUpdateProgressText: {
+    minWidth: 34,
+    textAlign: 'right',
+    fontFamily: typography.bodySemi,
+    fontSize: 11,
+    lineHeight: 14,
+    color: colors.textMuted,
+  },
+  appUpdateNoticeActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
+    gap: spacing.xs,
+  },
   appUpdateNoticeButton: {
-    minHeight: 32,
+    minHeight: 36,
+    minWidth: 104,
+    alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radii.sm,
     backgroundColor: colors.primary,
@@ -243,10 +315,11 @@ const styles = StyleSheet.create({
     fontFamily: typography.bodySemi,
     color: '#F8FBFF',
     fontSize: 13,
+    lineHeight: 18,
   },
   appUpdateDismissButton: {
-    width: 32,
-    height: 32,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radii.sm,

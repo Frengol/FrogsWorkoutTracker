@@ -1,5 +1,11 @@
 import React from 'react';
 
+jest.mock('@/src/shared/config/app-bootstrap', () => ({
+  useAppBootstrap: jest.fn(() => ({
+    restTimerDisplayFormat: 'seconds',
+  })),
+}));
+
 jest.mock('expo-keep-awake', () => ({
   activateKeepAwakeAsync: jest.fn(() => Promise.resolve()),
   deactivateKeepAwake: jest.fn(() => Promise.resolve()),
@@ -47,12 +53,13 @@ jest.mock('@/src/modules/workouts/service', () => ({
 }));
 
 import { router, useLocalSearchParams } from 'expo-router';
-import { Keyboard, StyleSheet } from 'react-native';
+import { Keyboard, StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 
 import LiveWorkoutScreen from '@/app/workout/live/[workoutId]';
 import { registerPendingExerciseSelection, clearPendingExerciseSelections } from '@/src/modules/exercises/creation-context';
 import { getExerciseById, listExercises } from '@/src/modules/exercises/service';
 import { clearProfileSuccessNotice, consumeProfileSuccessNotice } from '@/src/shared/config/profile-success-notice';
+import { AppDialogProvider } from '@/src/shared/design/app-dialog';
 import { clearDiagnosticLogs, getDiagnosticEvents } from '@/src/shared/diagnostics/service';
 import { routes } from '@/src/shared/navigation/routes';
 import {
@@ -412,6 +419,80 @@ describe('LiveWorkoutScreen', () => {
     });
 
     expect(StyleSheet.flatten(getList().props.contentContainerStyle).paddingBottom).toBe(180);
+
+    keyboardSpy.mockRestore();
+    jest.useRealTimers();
+  });
+
+  it('consumes route set focus once and keeps the touched field focused through keyboard transitions', () => {
+    jest.useFakeTimers();
+    process.env.EXPO_PUBLIC_FROGS_DIAGNOSTICS = '1';
+    let routeParams = { workoutId: 'workout-1', focusSetId: 'set-1' };
+    let keyboardShowListener: ((event: { endCoordinates?: { height?: number } }) => void) | null = null;
+    let keyboardHideListener: (() => void) | null = null;
+    const keyboardSpy = jest.spyOn(Keyboard, 'addListener').mockImplementation((eventName, listener) => {
+      if (eventName === 'keyboardDidShow') {
+        keyboardShowListener = listener as (event: { endCoordinates?: { height?: number } }) => void;
+      }
+      if (eventName === 'keyboardDidHide') {
+        keyboardHideListener = listener as () => void;
+      }
+
+      return { remove: jest.fn() } as any;
+    });
+    (useLocalSearchParams as jest.Mock).mockImplementation(() => routeParams);
+    useWorkoutUiStore.getState().startRest(90, 'notification-active', 'set-1', 'workout-1');
+
+    const screen = renderScreen(<LiveWorkoutScreen />);
+    const getList = () => screen.getByTestId('list-workout-live-exercises');
+    const weightInput = screen.getByTestId('input-workout-live-weight-set-2');
+
+    act(() => {
+      jest.runOnlyPendingTimers();
+      getList().props.onScrollOffsetChange(620);
+    });
+    fireEvent.press(weightInput);
+    fireEvent(weightInput, 'layout', {
+      nativeEvent: { layout: { y: 700, height: 48 } },
+    });
+    fireEvent(screen.getByTestId('input-workout-live-weight-set-2-editor'), 'focus');
+
+    act(() => {
+      keyboardShowListener?.({ endCoordinates: { height: 280 } });
+    });
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+
+    const getFocusFieldIds = () =>
+      getDiagnosticEvents()
+        .filter((event) => event.type === 'focus')
+        .map((event) => event.fieldId);
+
+    expect(getFocusFieldIds()).toEqual(['live-set-set-1', 'live-set-set-2-weightInput']);
+
+    getList().props.scrollToOffset.mockClear();
+    act(() => {
+      keyboardHideListener?.();
+    });
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+
+    expect(getFocusFieldIds()).toEqual(['live-set-set-1', 'live-set-set-2-weightInput']);
+    expect(getList().props.scrollToOffset).not.toHaveBeenCalled();
+
+    routeParams = { workoutId: 'workout-1', focusSetId: 'set-2' };
+    screen.rerender(
+      <AppDialogProvider>
+        <LiveWorkoutScreen />
+      </AppDialogProvider>,
+    );
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+
+    expect(getFocusFieldIds()).toEqual(['live-set-set-1', 'live-set-set-2-weightInput', 'live-set-set-2']);
 
     keyboardSpy.mockRestore();
     jest.useRealTimers();
@@ -795,6 +876,29 @@ describe('LiveWorkoutScreen', () => {
     expect(consumeProfileSuccessNotice()).toBe('Treino atualizado com sucesso.');
     expect(router.back).toHaveBeenCalled();
     expect(router.replace).not.toHaveBeenCalledWith(routes.home());
+  });
+
+  it('centers the history edit strength table columns and the add-set label', () => {
+    (useLocalSearchParams as jest.Mock).mockReturnValue({ workoutId: 'workout-1', mode: 'history-edit' });
+
+    const screen = renderScreen(<LiveWorkoutScreen />);
+    const tableHeader = screen.getByText('Série').parent?.parent;
+    const tableHeaderStyle = StyleSheet.flatten(tableHeader?.props.style);
+    const setRowStyle = StyleSheet.flatten(screen.getByTestId('row-workout-history-edit-set-set-1').props.style);
+    const addSetLabelStyle = StyleSheet.flatten(screen.getByText('+S').props.style);
+
+    expect(tableHeaderStyle.paddingHorizontal).toBe(setRowStyle.paddingHorizontal);
+    expect(tableHeader?.props.children).toHaveLength(5);
+    tableHeader?.props.children.forEach((column: React.ReactElement<{ style?: StyleProp<TextStyle> }>) => {
+      expect(StyleSheet.flatten(column.props.style)?.textAlign).toBe('center');
+    });
+    expect(addSetLabelStyle).toEqual(
+      expect.objectContaining({
+        includeFontPadding: false,
+        textAlign: 'center',
+        textAlignVertical: 'center',
+      }),
+    );
   });
 
   it('measures history edit fields and scrolls only by offset when the keyboard opens', () => {

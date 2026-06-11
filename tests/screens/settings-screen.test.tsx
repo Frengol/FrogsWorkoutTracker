@@ -43,7 +43,7 @@ import { clearDiagnosticLogs, getDiagnosticEvents } from '@/src/shared/diagnosti
 import { colors } from '@/src/shared/design/tokens';
 import { routes } from '@/src/shared/navigation/routes';
 import { createLocalProfileSettingsInput } from '@/tests/fixtures/factories';
-import { act, fireEvent, renderScreen, waitFor } from '@/tests/utils/render';
+import { act, fireEvent, renderScreen, waitFor, within } from '@/tests/utils/render';
 
 const flattenStyle = (style: unknown) => StyleSheet.flatten(typeof style === 'function' ? style({ pressed: false }) : style);
 const startUpdate = jest.fn(async () => undefined);
@@ -58,6 +58,12 @@ const getActionTestIds = (children: unknown[]) =>
         : null,
     )
     .filter((testID): testID is string => Boolean(testID));
+
+const getDirectElementChildren = (children: React.ReactNode) =>
+  React.Children.toArray(children).filter(React.isValidElement) as React.ReactElement<{
+    children?: React.ReactNode;
+    testID?: string;
+  }>[];
 
 describe('SettingsScreen', () => {
   const originalPlatform = Platform.OS;
@@ -103,6 +109,7 @@ describe('SettingsScreen', () => {
       },
       preferences: {
         defaultRestSeconds: 90,
+        restTimerDisplayFormat: 'seconds',
         keepAwake: true,
         hapticsEnabled: true,
         showRpe: true,
@@ -122,8 +129,30 @@ describe('SettingsScreen', () => {
 
     const screen = renderScreen(<SettingsScreen />);
 
+    const profileCard = screen.getByTestId('card-settings-training-profile');
+    const profileChildren = getDirectElementChildren(profileCard.props.children);
+    expect(profileChildren[0].props.children).toBe('Nível');
+    expect(profileChildren[2].props.children).toBe('Formato do descanso');
+    expect(profileChildren[4].props.testID).toBe('row-settings-default-rest');
+    expect(profileChildren[5].props.children).toBe('Unidades');
+    expect(within(profileCard).getByText('Formato do descanso')).toBeTruthy();
+    expect(within(screen.getByTestId('card-settings-live-experience')).queryByText('Formato do descanso')).toBeNull();
+    expect(screen.queryAllByText('Formato do descanso')).toHaveLength(1);
+    expect(screen.getByText('90s')).toBeTruthy();
+    expect(screen.getByText('01:30')).toBeTruthy();
     fireEvent.changeText(screen.getByTestId('input-settings-display-name'), 'Ana Local');
     fireEvent.changeText(screen.getByTestId('input-settings-default-rest-seconds'), '180');
+    expect(screen.getByTestId('btn-settings-rest-format-seconds').props.accessibilityState.selected).toBe(true);
+    fireEvent.press(screen.getByTestId('btn-settings-rest-format-minutes-seconds'));
+    expect(screen.getByText('Descanso padrão (MM:SS)')).toBeTruthy();
+    expect(screen.getByTestId('input-settings-default-rest-seconds').props.placeholder).toBe('01:30');
+    expect(screen.getByTestId('input-settings-default-rest-seconds').props.value).toBe('03:00');
+    fireEvent.press(screen.getByTestId('btn-settings-rest-format-seconds'));
+    expect(screen.getByText('Descanso padrão (segundos)')).toBeTruthy();
+    expect(screen.getByTestId('input-settings-default-rest-seconds').props.value).toBe('180');
+    fireEvent.press(screen.getByTestId('btn-settings-rest-format-minutes-seconds'));
+    fireEvent.changeText(screen.getByTestId('input-settings-default-rest-seconds'), '130');
+    expect(screen.getByTestId('input-settings-default-rest-seconds').props.value).toBe('01:30');
     fireEvent.press(screen.getByTestId('btn-settings-save'));
 
     await waitFor(() =>
@@ -131,7 +160,8 @@ describe('SettingsScreen', () => {
         expect.objectContaining(
           createLocalProfileSettingsInput({
             displayName: 'Ana Local',
-            defaultRestSeconds: 180,
+            defaultRestSeconds: 90,
+            restTimerDisplayFormat: 'minutes_seconds',
             remindersEnabled: false,
             reminderTimeLocal: '19:00',
             reminderDays: [2, 4],
@@ -431,6 +461,48 @@ describe('SettingsScreen', () => {
     expect(flattenStyle(screen.getByTestId('input-settings-default-rest-seconds').props.style).textAlign).toBe('center');
   });
 
+  it('centers the empty default rest caret while editing the MM:SS input', () => {
+    (getIdentitySnapshot as jest.Mock).mockReturnValue({
+      user: {
+        displayName: 'Frog Athlete',
+        experienceLevel: 'beginner',
+        unitSystem: 'metric',
+      },
+      preferences: {
+        defaultRestSeconds: 90,
+        keepAwake: true,
+        restOverlayEnabled: false,
+        restTimerDisplayFormat: 'minutes_seconds',
+        weekStartsOn: 1,
+      },
+      notifications: null,
+    });
+
+    const screen = renderScreen(<SettingsScreen />);
+
+    fireEvent.changeText(screen.getByTestId('input-settings-default-rest-seconds'), '');
+    fireEvent(screen.getByTestId('input-settings-default-rest-seconds'), 'focus');
+
+    const emptyInput = screen.getByTestId('input-settings-default-rest-seconds');
+    expect(emptyInput.props.value).toBe('');
+    expect(emptyInput.props.caretHidden).toBe(true);
+    expect(emptyInput.props.placeholder).toBe('');
+    expect(flattenStyle(screen.getByTestId('input-settings-default-rest-seconds-empty-caret').props.style)).toEqual(
+      expect.objectContaining({
+        left: '50%',
+        position: 'absolute',
+      }),
+    );
+
+    fireEvent.changeText(emptyInput, '130');
+
+    const filledInput = screen.getByTestId('input-settings-default-rest-seconds');
+    expect(filledInput.props.value).toBe('01:30');
+    expect(filledInput.props.caretHidden).toBe(false);
+    expect(filledInput.props.placeholder).toBe('01:30');
+    expect(screen.queryByTestId('input-settings-default-rest-seconds-empty-caret')).toBeNull();
+  });
+
   it('keeps the settings default rest input reachable with measured scroll while the keyboard is open', () => {
     jest.useFakeTimers();
     process.env.EXPO_PUBLIC_FROGS_DIAGNOSTICS = '1';
@@ -457,6 +529,9 @@ describe('SettingsScreen', () => {
     const screen = renderScreen(<SettingsScreen />);
     const scrollView = screen.UNSAFE_getByType(ScrollView);
     const input = screen.getByTestId('input-settings-default-rest-seconds');
+
+    expect(keyboardShowListeners).toHaveLength(1);
+    expect(keyboardHideListeners).toHaveLength(1);
 
     act(() => {
       keyboardShowListeners.forEach((listener) => listener({ endCoordinates: { height: 280 } }));

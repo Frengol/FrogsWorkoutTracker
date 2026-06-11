@@ -165,6 +165,37 @@ describe('diagnostics service', () => {
     expect(JSON.stringify(getDiagnosticEvents())).not.toContain('secret');
   });
 
+  it('coalesces only consecutive scroll events with the same screen and offset', () => {
+    process.env.EXPO_PUBLIC_FROGS_DIAGNOSTICS = '1';
+
+    recordDiagnosticEvent({
+      type: 'scroll',
+      screen: 'workout-live',
+      offset: 480,
+    });
+    recordDiagnosticEvent({
+      type: 'scroll',
+      screen: 'workout-live',
+      offset: 480,
+    });
+    recordDiagnosticEvent({
+      type: 'scroll',
+      screen: 'library',
+      offset: 480,
+    });
+    recordDiagnosticEvent({
+      type: 'scroll',
+      screen: 'workout-live',
+      offset: 480,
+    });
+
+    expect(getDiagnosticEvents()).toEqual([
+      expect.objectContaining({ type: 'scroll', screen: 'workout-live', offset: 480 }),
+      expect.objectContaining({ type: 'scroll', screen: 'library', offset: 480 }),
+      expect.objectContaining({ type: 'scroll', screen: 'workout-live', offset: 480 }),
+    ]);
+  });
+
   it('keeps a circular in-memory buffer', () => {
     process.env.EXPO_PUBLIC_FROGS_DIAGNOSTICS = '1';
 

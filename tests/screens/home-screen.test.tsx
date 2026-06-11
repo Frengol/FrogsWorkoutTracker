@@ -9,6 +9,7 @@ jest.mock('@/src/modules/app-update/service', () => ({
 }));
 
 import { router } from 'expo-router';
+import { StyleSheet } from 'react-native';
 
 import HomeScreen from '@/app/(tabs)/home';
 import { useAppUpdateStatus } from '@/src/modules/app-update/service';
@@ -92,6 +93,133 @@ describe('HomeScreen', () => {
     expect(startUpdate).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the update notice visible as downloading after the user starts the update', async () => {
+    let setAppUpdateState: ((state: { status: string; availableVersionCode: number }) => void) | null = null;
+    const startMutableUpdate = jest.fn(async () => {
+      setAppUpdateState?.({ status: 'downloading', availableVersionCode: 6 });
+    });
+    const HomeWithMutableUpdateState = () => {
+      const [state, setState] = React.useState({ status: 'available', availableVersionCode: 6 });
+      setAppUpdateState = setState;
+      (useAppUpdateStatus as jest.Mock).mockReturnValue({
+        state,
+        refresh: refreshUpdate,
+        startUpdate: startMutableUpdate,
+        completeUpdate,
+      });
+
+      return <HomeScreen />;
+    };
+    (getDashboardSnapshot as jest.Mock).mockReturnValue(createSnapshot());
+
+    const screen = renderScreen(<HomeWithMutableUpdateState />);
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('btn-home-app-update-start'));
+    });
+
+    expect(startMutableUpdate).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('card-home-app-update')).toBeTruthy();
+    expect(screen.getByText('Baixando...')).toBeTruthy();
+    expect(screen.queryByTestId('btn-home-app-update-start')).toBeNull();
+    expect(screen.queryByTestId('btn-home-app-update-complete')).toBeNull();
+  });
+
+  it('shows download percent and progress bar when Play Core reports bytes', () => {
+    (useAppUpdateStatus as jest.Mock).mockReturnValue({
+      state: {
+        status: 'downloading',
+        availableVersionCode: 6,
+        bytesDownloaded: 1200,
+        totalBytesToDownload: 2400,
+      },
+      refresh: refreshUpdate,
+      startUpdate,
+      completeUpdate,
+    });
+    (getDashboardSnapshot as jest.Mock).mockReturnValue(createSnapshot());
+
+    const screen = renderScreen(<HomeScreen />);
+    const progressFillStyle = StyleSheet.flatten(screen.getByTestId('bar-home-app-update-download-fill').props.style);
+
+    expect(screen.getByText('Baixando...')).toBeTruthy();
+    expect(screen.getByText('50%')).toBeTruthy();
+    expect(screen.getByTestId('bar-home-app-update-download')).toBeTruthy();
+    expect(progressFillStyle.width).toBe('50%');
+    expect(screen.queryByTestId('btn-home-app-update-dismiss')).toBeNull();
+  });
+
+  it('shows only downloading text when Play Core does not report a download total', () => {
+    (useAppUpdateStatus as jest.Mock).mockReturnValue({
+      state: { status: 'downloading', availableVersionCode: 6 },
+      refresh: refreshUpdate,
+      startUpdate,
+      completeUpdate,
+    });
+    (getDashboardSnapshot as jest.Mock).mockReturnValue(createSnapshot());
+
+    const screen = renderScreen(<HomeScreen />);
+
+    expect(screen.getByText('Baixando...')).toBeTruthy();
+    expect(screen.queryByTestId('bar-home-app-update-download')).toBeNull();
+    expect(screen.queryByTestId('btn-home-app-update-dismiss')).toBeNull();
+  });
+
+  it('keeps the update notice visible while the update is installing', () => {
+    (useAppUpdateStatus as jest.Mock).mockReturnValue({
+      state: { status: 'installing', availableVersionCode: 6 },
+      refresh: refreshUpdate,
+      startUpdate,
+      completeUpdate,
+    });
+    (getDashboardSnapshot as jest.Mock).mockReturnValue(createSnapshot());
+
+    const screen = renderScreen(<HomeScreen />);
+
+    expect(screen.getByText('Instalando...')).toBeTruthy();
+    expect(screen.queryByTestId('btn-home-app-update-start')).toBeNull();
+    expect(screen.queryByTestId('btn-home-app-update-complete')).toBeNull();
+    expect(screen.queryByTestId('btn-home-app-update-dismiss')).toBeNull();
+  });
+
+  it('keeps the update notice text and actions vertically centered in a stable row', () => {
+    (useAppUpdateStatus as jest.Mock).mockReturnValue({
+      state: { status: 'available', availableVersionCode: 6 },
+      refresh: refreshUpdate,
+      startUpdate,
+      completeUpdate,
+    });
+    (getDashboardSnapshot as jest.Mock).mockReturnValue(createSnapshot());
+
+    const screen = renderScreen(<HomeScreen />);
+    const rowStyle = StyleSheet.flatten(screen.getByTestId('row-home-app-update').props.style);
+    const titleContainerStyle = StyleSheet.flatten(screen.getByTestId('view-home-app-update-title').props.style);
+    const actionsStyle = StyleSheet.flatten(screen.getByTestId('view-home-app-update-actions').props.style);
+    const buttonStyleProp = screen.getByTestId('btn-home-app-update-start').props.style;
+    const buttonStyle = StyleSheet.flatten(
+      typeof buttonStyleProp === 'function' ? buttonStyleProp({ pressed: false }) : buttonStyleProp,
+    );
+
+    expect(rowStyle).toMatchObject({
+      flexDirection: 'row',
+      alignItems: 'center',
+    });
+    expect(rowStyle.flexWrap).toBeUndefined();
+    expect(titleContainerStyle).toMatchObject({
+      flex: 1,
+      justifyContent: 'center',
+    });
+    expect(actionsStyle).toMatchObject({
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexShrink: 0,
+    });
+    expect(buttonStyle).toMatchObject({
+      alignItems: 'center',
+      justifyContent: 'center',
+    });
+  });
+
   it('lets the user dismiss the update notice only from the home session', () => {
     (useAppUpdateStatus as jest.Mock).mockReturnValue({
       state: { status: 'available', availableVersionCode: 6 },
@@ -166,6 +294,7 @@ describe('HomeScreen', () => {
 
     fireEvent.press(screen.getByTestId('btn-home-app-update-complete'));
 
+    expect(screen.getByText('Atualização pronta para instalar')).toBeTruthy();
     expect(screen.getByText('Instalar agora')).toBeTruthy();
     expect(completeUpdate).toHaveBeenCalledTimes(1);
   });

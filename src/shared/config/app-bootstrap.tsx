@@ -16,6 +16,11 @@ import {
   syncWorkoutReminderNotifications,
 } from '@/src/modules/notifications/service';
 import { syncAutoBackupSnapshotIfEnabled } from '@/src/modules/data-transfer/service';
+import {
+  DEFAULT_REST_TIMER_DISPLAY_FORMAT,
+  normalizeRestTimerDisplayFormat,
+} from '@/src/modules/workouts/rest-timer-display';
+import type { RestTimerDisplayFormat } from '@/src/shared/types/domain';
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
@@ -24,6 +29,7 @@ type BootstrapContextValue = {
   onboardingCompleted: boolean;
   displayName: string;
   restOverlayEnabled: boolean;
+  restTimerDisplayFormat: RestTimerDisplayFormat;
   refresh: () => void;
 };
 
@@ -35,6 +41,7 @@ export const AppBootstrapProvider = ({ children }: PropsWithChildren) => {
     onboardingCompleted: false,
     displayName: 'Frog Athlete',
     restOverlayEnabled: false,
+    restTimerDisplayFormat: DEFAULT_REST_TIMER_DISPLAY_FORMAT,
   }));
 
   const [fontsLoaded] = useFonts({
@@ -52,6 +59,7 @@ export const AppBootstrapProvider = ({ children }: PropsWithChildren) => {
       onboardingCompleted: snapshot.user?.onboardingCompleted ?? false,
       displayName: snapshot.user?.displayName ?? 'Frog Athlete',
       restOverlayEnabled: snapshot.preferences?.restOverlayEnabled ?? false,
+      restTimerDisplayFormat: normalizeRestTimerDisplayFormat(snapshot.preferences?.restTimerDisplayFormat),
     });
   };
 
@@ -100,6 +108,7 @@ export const AppBootstrapProvider = ({ children }: PropsWithChildren) => {
       onboardingCompleted: state.onboardingCompleted,
       displayName: state.displayName,
       restOverlayEnabled: state.restOverlayEnabled,
+      restTimerDisplayFormat: state.restTimerDisplayFormat,
       refresh,
     }),
     [state],

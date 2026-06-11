@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.1.8-beta - Rotinas com tipos de série e descanso refinado
+
+- Rotinas agora preservam a sequência de séries de aquecimento e falha ao criar, editar, duplicar, iniciar treino, atualizar após treino, exportar/importar JSON e restaurar backup.
+- Editor de rotinas passa a exibir e salvar série `A`, numéricas e `F` para exercícios de força.
+- Formato do descanso padronizado como `90s` ou `01:30` nas Configurações e nas Preferências iniciais, com o campo de descanso acompanhando segundos ou `MM:SS` e mantendo o mesmo comportamento no treino ao vivo.
+- Ajustes de estabilidade visual nos campos de treino para preservar foco, teclado e rolagem durante o registro.
+
+## v0.1.7-beta - Descanso configurável e refinamentos visuais
+
+- Contador de descanso agora permite escolher entre segundos e `mm:ss` na configuração inicial e nas Configurações, incluindo o overlay Android.
+- Contador ativo do descanso centralizado no popup do treino ao vivo.
+- Alinhamento refinado na grade de séries.
+
+## v0.1.6-beta - Progresso, atualizações e músculos
+
+- Progresso agora inclui a opção de período de 6 meses.
+- Criação do grupo muscular Adutores, com ajuste das adutoras e abdutoras para analytics mais precisos.
+- Aviso de atualização na Home agora mostra download/progresso antes de liberar a instalação.
+
 ## v0.1.5-beta - Correções em treino ao vivo, recordes e biblioteca
 
 - Biblioteca ampliada com mais 7 exercícios.

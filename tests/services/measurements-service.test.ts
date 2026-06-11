@@ -68,6 +68,17 @@ describe('measurements service', () => {
     expect((database.getAllSync as jest.Mock).mock.calls[0][0]).toContain('BETWEEN ? AND ?');
   });
 
+  it('accepts the six-month period for body measurement lists', () => {
+    (database.getAllSync as jest.Mock).mockReturnValue([measurementRow]);
+
+    expect(listBodyMeasurements('6m')).toEqual([expect.objectContaining({ id: 'measurement-1' })]);
+    expect(listBodyMeasurementsWithContext('6m')).toEqual([expect.objectContaining({ id: 'measurement-1' })]);
+    expect((database.getAllSync as jest.Mock).mock.calls[0][0]).toContain('BETWEEN ? AND ?');
+    expect((database.getAllSync as jest.Mock).mock.calls[0]).toHaveLength(3);
+    expect((database.getAllSync as jest.Mock).mock.calls[1][0]).toContain('BETWEEN ? AND ?');
+    expect((database.getAllSync as jest.Mock).mock.calls[1]).toHaveLength(3);
+  });
+
   it('lists timeline measurements without treino relacionado and loads one measurement by id', () => {
     (database.getAllSync as jest.Mock).mockReturnValue([measurementRow]);
     (database.getFirstSync as jest.Mock).mockReturnValue(measurementRow);

@@ -1,5 +1,13 @@
 import React from 'react';
 
+let mockRuntimeRestTimerDisplayFormat = 'seconds';
+
+jest.mock('@/src/shared/config/app-bootstrap', () => ({
+  useAppBootstrap: jest.fn(() => ({
+    restTimerDisplayFormat: mockRuntimeRestTimerDisplayFormat,
+  })),
+}));
+
 jest.mock('expo-keep-awake', () => ({
   activateKeepAwakeAsync: jest.fn(() => Promise.resolve()),
   deactivateKeepAwake: jest.fn(() => Promise.resolve()),
@@ -50,10 +58,11 @@ jest.mock('@/src/modules/workouts/service', () => ({
 }));
 
 import { router, useLocalSearchParams } from 'expo-router';
-import { AppState, AppStateStatus, Keyboard, StyleSheet } from 'react-native';
+import { AppState, AppStateStatus, Keyboard, StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 
 import LiveWorkoutScreen from '@/app/workout/live/[workoutId]';
 import { listExercises } from '@/src/modules/exercises/service';
+import { getIdentitySnapshot } from '@/src/modules/identity/service';
 import {
   addExerciseToWorkout,
   addSetToWorkoutExercise,
@@ -179,6 +188,7 @@ describe('LiveWorkoutScreen phase 2', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockRuntimeRestTimerDisplayFormat = 'seconds';
     jest.spyOn(Keyboard, 'addListener').mockImplementation((eventName, listener) => {
       if (eventName === 'keyboardDidShow') {
         keyboardShowListener = listener as (event: { endCoordinates?: { height?: number } }) => void;
@@ -194,6 +204,12 @@ describe('LiveWorkoutScreen phase 2', () => {
       useWorkoutUiStore.getState().pushPrMessage(null);
     });
     (useLocalSearchParams as jest.Mock).mockReturnValue({ workoutId: 'workout-1' });
+    (getIdentitySnapshot as jest.Mock).mockReturnValue({
+      preferences: {
+        keepAwake: true,
+        restTimerDisplayFormat: 'seconds',
+      },
+    });
     (getWorkoutLiveModel as jest.Mock).mockReturnValue(createLiveModel());
     (listExercises as jest.Mock).mockReturnValue([
       {
@@ -288,6 +304,27 @@ describe('LiveWorkoutScreen phase 2', () => {
     expect(updateSetEntry).toHaveBeenCalledWith({ setId: 'set-1', field: 'type', value: 'normal' });
     expect(updateWorkoutExerciseNote).toHaveBeenCalledWith('we-1', 'nova nota');
     expect(getWorkoutLiveModel).toHaveBeenCalledTimes(callsAfterActions);
+  });
+
+  it('centers the strength table columns and the add-set label', () => {
+    const screen = renderScreen(<LiveWorkoutScreen />);
+    const tableHeader = screen.getAllByText('Série')[0].parent?.parent;
+    const tableHeaderStyle = StyleSheet.flatten(tableHeader?.props.style);
+    const setRowStyle = StyleSheet.flatten(screen.getByTestId('row-workout-live-set-set-1').props.style);
+    const addSetLabelStyle = StyleSheet.flatten(screen.getAllByText('+S')[0].props.style);
+
+    expect(tableHeaderStyle.paddingHorizontal).toBe(setRowStyle.paddingHorizontal);
+    expect(tableHeader?.props.children).toHaveLength(5);
+    tableHeader?.props.children.forEach((column: React.ReactElement<{ style?: StyleProp<TextStyle> }>) => {
+      expect(StyleSheet.flatten(column.props.style)?.textAlign).toBe('center');
+    });
+    expect(addSetLabelStyle).toEqual(
+      expect.objectContaining({
+        includeFontPadding: false,
+        textAlign: 'center',
+        textAlignVertical: 'center',
+      }),
+    );
   });
 
   it('completes a set, sends PR feedback and lets the user skip the rest timer', async () => {
@@ -605,7 +642,23 @@ describe('LiveWorkoutScreen phase 2', () => {
     fireEvent.press(screen.getByTestId('btn-workout-live-complete-set-set-2'));
 
     await waitFor(() => {
-      expect(screen.getByText('180s')).toBeTruthy();
+      const restLabel = screen.getByText('Descanso');
+      const restValue = screen.getByText('180s');
+
+      expect(restLabel).toBeTruthy();
+      expect(StyleSheet.flatten(restLabel.props.style)).toEqual(
+        expect.objectContaining({
+          width: '100%',
+          textAlign: 'center',
+        }),
+      );
+      expect(restValue).toBeTruthy();
+      expect(StyleSheet.flatten(restValue.props.style)).toEqual(
+        expect.objectContaining({
+          width: '100%',
+          textAlign: 'center',
+        }),
+      );
     });
 
     act(() => {
@@ -616,6 +669,28 @@ describe('LiveWorkoutScreen phase 2', () => {
       expect(screen.getByText('179s')).toBeTruthy();
     });
 
+    jest.useRealTimers();
+  });
+
+  it('formats the active rest countdown as mm:ss without changing its timing', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-04-20T20:55:00.000Z'));
+    mockRuntimeRestTimerDisplayFormat = 'minutes_seconds';
+    (completeSetEntry as jest.Mock).mockReturnValue({
+      restSeconds: 120,
+      prMessage: null,
+    });
+
+    const screen = renderScreen(<LiveWorkoutScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-workout-live-complete-set-set-2'));
+    await waitFor(() => expect(screen.getByText('02:00')).toBeTruthy());
+
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    await waitFor(() => expect(screen.getByText('01:59')).toBeTruthy());
     jest.useRealTimers();
   });
 
@@ -630,7 +705,15 @@ describe('LiveWorkoutScreen phase 2', () => {
       jest.advanceTimersByTime(1500);
     });
 
-    await waitFor(() => expect(screen.getByText('Encerrado, toque para voltar')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Encerrado, toque para fechar')).toBeTruthy());
+    expect(screen.queryByText('Encerrado, toque para voltar')).toBeNull();
+    expect(screen.getByLabelText('Descanso encerrado, toque para fechar')).toBeTruthy();
+    expect(StyleSheet.flatten(screen.getByText('Encerrado, toque para fechar').props.style)).toEqual(
+      expect.objectContaining({
+        textAlign: 'center',
+        width: '100%',
+      }),
+    );
     expect(sendRestTimerEndedNotification).not.toHaveBeenCalled();
     await waitFor(() => expect(cancelScheduledNotification).toHaveBeenCalledWith('notification-open'));
     expect(useWorkoutUiStore.getState().restEndsAt).toEqual(expect.any(Number));
@@ -641,7 +724,7 @@ describe('LiveWorkoutScreen phase 2', () => {
       jest.advanceTimersByTime(10000);
     });
 
-    await waitFor(() => expect(screen.queryByText('Encerrado, toque para voltar')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Encerrado, toque para fechar')).toBeNull());
     expect(useWorkoutUiStore.getState().restEndsAt).toBeNull();
     expect(sendRestTimerEndedNotification).not.toHaveBeenCalled();
 
@@ -662,7 +745,7 @@ describe('LiveWorkoutScreen phase 2', () => {
 
     fireEvent.press(screen.getByTestId('card-workout-live-rest-ended'));
 
-    await waitFor(() => expect(screen.queryByText('Encerrado, toque para voltar')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Encerrado, toque para fechar')).toBeNull());
     expect(useWorkoutUiStore.getState().restEndsAt).toBeNull();
     expect(sendRestTimerEndedNotification).not.toHaveBeenCalled();
     expect(cancelScheduledNotification).toHaveBeenCalledWith('notification-tap');
@@ -690,7 +773,7 @@ describe('LiveWorkoutScreen phase 2', () => {
       appStateListener?.('active');
     });
 
-    await waitFor(() => expect(screen.getByText('Encerrado, toque para voltar')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Encerrado, toque para fechar')).toBeTruthy());
     expect(sendRestTimerEndedNotification).not.toHaveBeenCalled();
     expect(cancelScheduledNotification).toHaveBeenCalledWith('notification-active');
 
@@ -719,7 +802,7 @@ describe('LiveWorkoutScreen phase 2', () => {
         jest.advanceTimersByTime(11500);
       });
 
-      await waitFor(() => expect(screen.getByText('Encerrado, toque para voltar')).toBeTruthy());
+      await waitFor(() => expect(screen.getByText('Encerrado, toque para fechar')).toBeTruthy());
       expect(useWorkoutUiStore.getState().restEndsAt).toEqual(expect.any(Number));
       expect(cancelScheduledNotification).not.toHaveBeenCalledWith('notification-background');
       expect(sendRestTimerEndedNotification).not.toHaveBeenCalled();

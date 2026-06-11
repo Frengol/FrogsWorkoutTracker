@@ -4113,9 +4113,7 @@
       "Hip Abductor Machine"
     ],
     "muscleGroup": "glutes",
-    "secondaryMuscles": [
-      "hamstrings"
-    ],
+    "secondaryMuscles": [],
     "equipment": "machine",
     "modality": "strength",
     "instructions": "Estabilize o tronco, conduza o movimento pelo quadril e registre carga e repetições."
@@ -4128,10 +4126,8 @@
       "Hip Adductor Machine",
       "Machine Hip Adduction"
     ],
-    "muscleGroup": "glutes",
-    "secondaryMuscles": [
-      "quads"
-    ],
+    "muscleGroup": "adductors",
+    "secondaryMuscles": [],
     "equipment": "machine",
     "modality": "strength",
     "instructions": "Estabilize o tronco, conduza o movimento pelo quadril e registre carga e repetições."
@@ -4144,9 +4140,7 @@
       "Lever Hip Abduction"
     ],
     "muscleGroup": "glutes",
-    "secondaryMuscles": [
-      "hamstrings"
-    ],
+    "secondaryMuscles": [],
     "equipment": "machine",
     "modality": "strength",
     "instructions": "Estabilize o tronco, conduza o movimento pelo quadril e registre carga e repetições."
@@ -4158,10 +4152,8 @@
       "Plate-Loaded Hip Adductor",
       "Lever Hip Adduction"
     ],
-    "muscleGroup": "glutes",
-    "secondaryMuscles": [
-      "quads"
-    ],
+    "muscleGroup": "adductors",
+    "secondaryMuscles": [],
     "equipment": "machine",
     "modality": "strength",
     "instructions": "Estabilize o tronco, conduza o movimento pelo quadril e registre carga e repetições."

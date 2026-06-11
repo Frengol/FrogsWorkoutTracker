@@ -31,6 +31,7 @@ const muscleGroupLabels: Record<MuscleGroup, string> = {
   quads: 'Quadríceps',
   hamstrings: 'Posterior',
   glutes: 'Glúteos',
+  adductors: 'Adutores',
   calves: 'Panturrilhas',
   core: 'Abdômen',
   forearms: 'Antebraço',
@@ -72,6 +73,7 @@ const analyticsPeriodLabels: Record<AnalyticsPeriod, string> = {
   '7d': '7d',
   '30d': '30d',
   '3m': '3m',
+  '6m': '6m',
   '1y': '1a',
   all: 'Tudo',
 };

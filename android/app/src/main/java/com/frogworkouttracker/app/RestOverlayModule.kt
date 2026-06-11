@@ -99,15 +99,15 @@ class RestOverlayModule(private val reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun showRestOverlay(payload: ReadableMap, promise: Promise) {
-    handleOverlayMutation(payload, promise) { workoutId, sourceSetId, endsAtMs, isFinished ->
-      manager.show(workoutId, sourceSetId, endsAtMs, isFinished)
+    handleOverlayMutation(payload, promise) { workoutId, sourceSetId, endsAtMs, isFinished, restTimerDisplayFormat ->
+      manager.show(workoutId, sourceSetId, endsAtMs, isFinished, restTimerDisplayFormat)
     }
   }
 
   @ReactMethod
   fun updateRestOverlay(payload: ReadableMap, promise: Promise) {
-    handleOverlayMutation(payload, promise) { workoutId, sourceSetId, endsAtMs, isFinished ->
-      manager.update(workoutId, sourceSetId, endsAtMs, isFinished)
+    handleOverlayMutation(payload, promise) { workoutId, sourceSetId, endsAtMs, isFinished, restTimerDisplayFormat ->
+      manager.update(workoutId, sourceSetId, endsAtMs, isFinished, restTimerDisplayFormat)
     }
   }
 
@@ -171,7 +171,7 @@ class RestOverlayModule(private val reactContext: ReactApplicationContext) :
   private fun handleOverlayMutation(
     payload: ReadableMap,
     promise: Promise,
-    action: (workoutId: String, sourceSetId: String?, endsAtMs: Long, isFinished: Boolean) -> Unit,
+    action: (workoutId: String, sourceSetId: String?, endsAtMs: Long, isFinished: Boolean, restTimerDisplayFormat: String) -> Unit,
   ) {
     runCatching {
       val workoutId = payload.getString("workoutId") ?: throw IllegalArgumentException("workoutId is required")
@@ -182,7 +182,19 @@ class RestOverlayModule(private val reactContext: ReactApplicationContext) :
       }
       val endsAtMs = payload.getDouble("endsAtMs").toLong()
       val isFinished = payload.hasKey("isFinished") && payload.getBoolean("isFinished")
-      action(workoutId, sourceSetId, endsAtMs, isFinished)
+      val restTimerDisplayFormat =
+        if (payload.hasKey("restTimerDisplayFormat") && !payload.isNull("restTimerDisplayFormat")) {
+          payload.getString("restTimerDisplayFormat")
+        } else {
+          RestOverlayManager.DEFAULT_REST_TIMER_DISPLAY_FORMAT
+        }
+      action(
+        workoutId,
+        sourceSetId,
+        endsAtMs,
+        isFinished,
+        restTimerDisplayFormat ?: RestOverlayManager.DEFAULT_REST_TIMER_DISPLAY_FORMAT,
+      )
       promise.resolve(null)
     }.onFailure { error ->
       promise.reject("E_OVERLAY_MUTATION", error.message, error)

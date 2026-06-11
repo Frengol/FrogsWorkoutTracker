@@ -18,6 +18,12 @@ import {
 import { refreshAnalyticsCaches } from '@/src/modules/progress/service';
 import { getRoutineDetails, saveRoutine } from '@/src/modules/routines/service';
 import { formatWorkoutPreviousValues, isCardioExercise } from '@/src/modules/workouts/cardio';
+import {
+  countRoutineTargetSets,
+  hasRoutineWarmup,
+  normalizeRoutineSetTypes,
+  normalizeSetTypeForRoutine,
+} from '@/src/modules/routines/set-types';
 import { buildLiveSetRows } from '@/src/modules/workouts/live-helpers';
 import {
   applyWorkoutSessionMeta,
@@ -142,6 +148,7 @@ const createWorkoutExercise = ({
   supersetGroup = '',
   initialSets = 3,
   warmupEnabled = false,
+  setTypes,
   isCardio,
   cardioDefaults,
 }: {
@@ -154,6 +161,7 @@ const createWorkoutExercise = ({
   supersetGroup?: string;
   initialSets?: number;
   warmupEnabled?: boolean;
+  setTypes?: unknown;
   isCardio?: boolean;
   cardioDefaults?: CardioSetDefaults;
 }) => {
@@ -190,13 +198,13 @@ const createWorkoutExercise = ({
     return base.id;
   }
 
-  if (warmupEnabled) {
-    createSetRecord(base.id, 0, 'warmup');
-  }
-
-  for (let setIndex = warmupEnabled ? 1 : 0; setIndex < initialSets + (warmupEnabled ? 1 : 0); setIndex += 1) {
-    createSetRecord(base.id, setIndex, defaultSetType);
-  }
+  normalizeRoutineSetTypes({
+    setTypes,
+    targetSets: initialSets,
+    warmupEnabled,
+  }).forEach((setType, setIndex) => {
+    createSetRecord(base.id, setIndex, setType);
+  });
 
   return base.id;
 };
@@ -703,6 +711,7 @@ export const startRoutineWorkout = (routineId: string) => {
     note: string | null;
     superset_group: string | null;
     warmup_enabled: number;
+    set_type_sequence_json: string | null;
   }>(
     `
       SELECT
@@ -718,7 +727,8 @@ export const startRoutineWorkout = (routineId: string) => {
         cardio_elevation,
         note,
         superset_group,
-        warmup_enabled
+        warmup_enabled,
+        set_type_sequence_json
       FROM routine_exercises
       JOIN exercises e ON e.id = routine_exercises.exercise_id
       WHERE routine_id = ?
@@ -739,6 +749,7 @@ export const startRoutineWorkout = (routineId: string) => {
       supersetGroup: exercise.superset_group ?? '',
       initialSets: cardioExercise ? 1 : exercise.target_sets,
       warmupEnabled: cardioExercise ? false : exercise.warmup_enabled === 1,
+      setTypes: exercise.set_type_sequence_json,
       isCardio: cardioExercise,
       cardioDefaults: cardioExercise
         ? {
@@ -1551,8 +1562,12 @@ const getWorkoutRoutineStructure = (exercise: WorkoutLiveModel['exercises'][numb
 
   return {
     exerciseId: exercise.exercise.id,
-    targetSets: cardioExercise ? 1 : exercise.sets.filter((set) => set.type !== 'warmup').length,
-    warmupEnabled: cardioExercise ? false : exercise.sets.some((set) => set.type === 'warmup'),
+    setTypes: normalizeRoutineSetTypes({
+      setTypes: exercise.sets.map((set) => normalizeSetTypeForRoutine(set.type)),
+      targetSets: cardioExercise ? 1 : exercise.sets.filter((set) => set.type !== 'warmup').length,
+      warmupEnabled: cardioExercise ? false : exercise.sets.some((set) => set.type === 'warmup'),
+      isCardio: cardioExercise,
+    }),
   };
 };
 
@@ -1573,12 +1588,16 @@ const countRoutineStructuralChanges = (
     }
 
     const workoutStructure = getWorkoutRoutineStructure(workoutExercise);
-    const routineWarmupEnabled = routineExercise.warmup_enabled === 1;
+    const routineSetTypes = normalizeRoutineSetTypes({
+      setTypes: routineExercise.set_type_sequence_json,
+      targetSets: routineExercise.target_sets,
+      warmupEnabled: routineExercise.warmup_enabled === 1,
+    });
 
     if (
       routineExercise.exercise_id !== workoutStructure.exerciseId ||
-      routineExercise.target_sets !== workoutStructure.targetSets ||
-      routineWarmupEnabled !== workoutStructure.warmupEnabled
+      routineExercise.target_sets !== countRoutineTargetSets(workoutStructure.setTypes) ||
+      routineSetTypes.join('|') !== workoutStructure.setTypes.join('|')
     ) {
       changedExercisesCount += 1;
     }
@@ -1594,7 +1613,8 @@ const buildRoutineExerciseInputFromWorkout = (exercise: WorkoutLiveModel['exerci
 
   return {
     exerciseId: exercise.exercise.id,
-    targetSets: workoutStructure.targetSets,
+    targetSets: countRoutineTargetSets(workoutStructure.setTypes),
+    setTypes: workoutStructure.setTypes,
     targetRepsLabel: cardioExercise ? '' : buildTargetRepsLabel(exercise.sets),
     restSeconds: cardioExercise ? 0 : exercise.workoutExercise.restSeconds,
     cardioDurationSeconds: cardioExercise ? firstSet?.durationSeconds ?? null : null,
@@ -1604,7 +1624,7 @@ const buildRoutineExerciseInputFromWorkout = (exercise: WorkoutLiveModel['exerci
     note: exercise.workoutExercise.note ?? '',
     privateLink: '',
     supersetGroup: exercise.workoutExercise.supersetGroup ?? '',
-    warmupEnabled: workoutStructure.warmupEnabled,
+    warmupEnabled: hasRoutineWarmup(workoutStructure.setTypes),
   };
 };
 

@@ -88,9 +88,11 @@ describe('repo hygiene', () => {
   it('stores Android auto backup opt-in state as a real local preference', () => {
     const databaseSource = readRepoFile('src/shared/db/database.ts');
 
-    expect(databaseSource).toContain('const SCHEMA_VERSION = 12');
+    expect(databaseSource).toContain('const SCHEMA_VERSION = 14');
     expect(databaseSource).toContain('auto_backup_enabled INTEGER NOT NULL DEFAULT 0');
     expect(databaseSource).toContain('auto_backup_last_exported_at TEXT');
+    expect(databaseSource).toContain("rest_timer_display_format TEXT NOT NULL DEFAULT 'seconds'");
+    expect(databaseSource).toContain('set_type_sequence_json TEXT');
   });
 
   it('keeps exercise deletion based on deleted_at instead of hidden archive state', () => {
@@ -141,13 +143,13 @@ describe('repo hygiene', () => {
     };
     const buildGradle = readRepoFile('android/app/build.gradle');
 
-    expect(packageJson.version).toBe('0.1.5-beta');
-    expect(packageLockJson.version).toBe('0.1.5-beta');
-    expect(packageLockJson.packages?.['']?.version).toBe('0.1.5-beta');
-    expect(appJson.expo?.version).toBe('0.1.5-beta');
-    expect(appJson.expo?.android?.versionCode).toBe(6);
-    expect(buildGradle).toContain('versionCode 6');
-    expect(buildGradle).toContain('versionName "0.1.5-beta"');
+    expect(packageJson.version).toBe('0.1.8-beta');
+    expect(packageLockJson.version).toBe('0.1.8-beta');
+    expect(packageLockJson.packages?.['']?.version).toBe('0.1.8-beta');
+    expect(appJson.expo?.version).toBe('0.1.8-beta');
+    expect(appJson.expo?.android?.versionCode).toBe(8);
+    expect(buildGradle).toContain('versionCode 8');
+    expect(buildGradle).toContain('versionName "0.1.8-beta"');
     expect(buildGradle).not.toContain('versionName "1.0.0"');
   });
 

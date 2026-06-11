@@ -17,6 +17,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -34,6 +35,27 @@ class RestOverlayManager(
     private const val PRIMARY_COLOR = "#2F7DFF"
     private const val MAGENTA_COLOR = "#D14FFF"
     private const val ENDED_TEXT = "Encerrado, toque para voltar"
+    const val DEFAULT_REST_TIMER_DISPLAY_FORMAT = "seconds"
+    const val MINUTES_SECONDS_REST_TIMER_DISPLAY_FORMAT = "minutes_seconds"
+
+    private fun normalizeRestTimerDisplayFormat(value: String?): String {
+      return if (value == MINUTES_SECONDS_REST_TIMER_DISPLAY_FORMAT) {
+        MINUTES_SECONDS_REST_TIMER_DISPLAY_FORMAT
+      } else {
+        DEFAULT_REST_TIMER_DISPLAY_FORMAT
+      }
+    }
+
+    fun formatRemainingSeconds(remainingSeconds: Int, displayFormat: String?): String {
+      val normalizedSeconds = max(0, remainingSeconds)
+      if (normalizeRestTimerDisplayFormat(displayFormat) == DEFAULT_REST_TIMER_DISPLAY_FORMAT) {
+        return "${normalizedSeconds}s"
+      }
+
+      val minutes = normalizedSeconds / 60
+      val seconds = normalizedSeconds % 60
+      return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
   }
 
   private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -47,6 +69,7 @@ class RestOverlayManager(
   private var sourceSetId: String? = null
   private var endsAtMs: Long = 0L
   private var isFinished = false
+  private var restTimerDisplayFormat = DEFAULT_REST_TIMER_DISPLAY_FORMAT
   private var currentX = dp(20)
   private var currentY = dp(180)
   private var updateRunnable: Runnable? = null
@@ -60,11 +83,18 @@ class RestOverlayManager(
     return Settings.canDrawOverlays(context)
   }
 
-  fun show(workoutId: String, sourceSetId: String?, endsAtMs: Long, isFinished: Boolean) {
+  fun show(
+    workoutId: String,
+    sourceSetId: String?,
+    endsAtMs: Long,
+    isFinished: Boolean,
+    restTimerDisplayFormat: String?,
+  ) {
     this.workoutId = workoutId
     this.sourceSetId = sourceSetId
     this.endsAtMs = endsAtMs
     this.isFinished = isFinished
+    this.restTimerDisplayFormat = normalizeRestTimerDisplayFormat(restTimerDisplayFormat)
     runOnMainThread {
       if (!canDrawOverlays()) {
         return@runOnMainThread
@@ -74,11 +104,18 @@ class RestOverlayManager(
     }
   }
 
-  fun update(workoutId: String, sourceSetId: String?, endsAtMs: Long, isFinished: Boolean) {
+  fun update(
+    workoutId: String,
+    sourceSetId: String?,
+    endsAtMs: Long,
+    isFinished: Boolean,
+    restTimerDisplayFormat: String?,
+  ) {
     this.workoutId = workoutId
     this.sourceSetId = sourceSetId
     this.endsAtMs = endsAtMs
     this.isFinished = isFinished
+    this.restTimerDisplayFormat = normalizeRestTimerDisplayFormat(restTimerDisplayFormat)
     runOnMainThread {
       if (!canDrawOverlays()) {
         return@runOnMainThread
@@ -316,7 +353,7 @@ class RestOverlayManager(
         setMaxWidth(dp(112))
         maxLines = 2
       } else {
-        text = "${remainingSeconds()}s"
+        text = formatRemainingSeconds(remainingSeconds(), restTimerDisplayFormat)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
         setMaxWidth(dp(120))
         maxLines = 1

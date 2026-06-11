@@ -10,13 +10,17 @@ export type SetType =
   | 'timed'
   | 'distance';
 
+export type RoutineSetType = Extract<SetType, 'normal' | 'warmup' | 'failure'>;
+
 export type WorkoutStatus = 'draft' | 'in_progress' | 'completed' | 'discarded';
 
 export type ExerciseModality = 'strength' | 'bodyweight' | 'timed' | 'distance';
 
 export type StorageScope = 'local_only' | 'prepared_for_remote';
 
-export type AnalyticsPeriod = '7d' | '30d' | '3m' | '1y' | 'all';
+export type RestTimerDisplayFormat = 'seconds' | 'minutes_seconds';
+
+export type AnalyticsPeriod = '7d' | '30d' | '3m' | '6m' | '1y' | 'all';
 
 export type ComparisonPeriod = AnalyticsPeriod;
 
@@ -44,6 +48,7 @@ export type MuscleGroup =
   | 'quads'
   | 'hamstrings'
   | 'glutes'
+  | 'adductors'
   | 'calves'
   | 'core'
   | 'forearms'
@@ -90,6 +95,7 @@ export type User = BaseEntity & {
 export type UserPreferences = BaseEntity & {
   userId: string;
   defaultRestSeconds: number;
+  restTimerDisplayFormat: RestTimerDisplayFormat;
   keepAwake: boolean;
   restOverlayEnabled: boolean;
   weekStartsOn: 0 | 1;
@@ -138,6 +144,7 @@ export type RoutineExercise = BaseEntity & {
   exerciseId: string;
   sortOrder: number;
   targetSets: number;
+  setTypes: RoutineSetType[];
   targetRepsLabel: string;
   restSeconds: number;
   cardioDurationSeconds?: number | null;
@@ -277,6 +284,7 @@ export type RoutineComposerInput = {
   exercises: {
     exerciseId: string;
     targetSets: number;
+    setTypes?: RoutineSetType[];
     targetRepsLabel: string;
     restSeconds: number;
     cardioDurationSeconds?: number | null;

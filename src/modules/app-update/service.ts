@@ -62,12 +62,19 @@ const withVersionCode = (state: VersionedAppUpdateState, info: NativeAppUpdateIn
   };
 };
 
+const getCurrentAvailableVersionCode = () =>
+  'availableVersionCode' in currentState && typeof currentState.availableVersionCode === 'number'
+    ? currentState.availableVersionCode
+    : undefined;
+
 const normalizeNativeUpdateInfo = (info: NativeAppUpdateInfo | null | undefined): AppUpdateState => {
   if (!info || info.supported === false) {
     return { status: 'unavailable' };
   }
 
   switch (info.installStatus) {
+    case 'pending':
+      return withVersionCode({ status: 'downloading' }, info);
     case 'downloading':
       return withVersionCode(
         {
@@ -148,6 +155,12 @@ export const startAppUpdate = async () => {
   ensureNativeEventSubscription();
 
   try {
+    const availableVersionCode = getCurrentAvailableVersionCode();
+    emitState(
+      typeof availableVersionCode === 'number'
+        ? { status: 'downloading', availableVersionCode }
+        : { status: 'downloading' },
+    );
     return emitState(normalizeNativeUpdateInfo(await nativeModule.startFlexibleUpdate()));
   } catch {
     return emitState({ status: 'error', message: FRIENDLY_UPDATE_ERROR });

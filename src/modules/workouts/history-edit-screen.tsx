@@ -56,7 +56,17 @@ import { getEquipmentLabel, getMuscleGroupLabel, getWorkoutTitleLabel } from '@/
 import { recordDiagnosticAction } from '@/src/shared/diagnostics/service';
 import { AppDatePickerModal } from '@/src/shared/design/app-date-picker';
 import { useAppDialog } from '@/src/shared/design/app-dialog';
-import { AppScreen, Card, EmptyState, Field, PrimaryButton, ScreenHeader, SecondaryButton } from '@/src/shared/design/ui';
+import { MeasuredFocusProvider } from '@/src/shared/design/measured-focus';
+import {
+  AppScreen,
+  Card,
+  EmptyState,
+  Field,
+  MeasuredTextInput,
+  PrimaryButton,
+  ScreenHeader,
+  SecondaryButton,
+} from '@/src/shared/design/ui';
 import { colors, radii, spacing, typography } from '@/src/shared/design/tokens';
 import { setProfileSuccessNotice } from '@/src/shared/config/profile-success-notice';
 import { routes } from '@/src/shared/navigation/routes';
@@ -317,18 +327,14 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
   const keyboardListGuard = keyboardHeight > 0 ? keyboardHeight + KEYBOARD_SUGGESTION_GUARD_HEIGHT : 0;
   const exerciseListBottomPadding = 120 + insets.bottom + keyboardListGuard;
   const modalCardBottomPadding = spacing.xxl + insets.bottom;
-  const {
-    handleListScrollOffset,
-    registerFocusable,
-    registerFocusableLayout,
-    revealFocusable,
-  } = useMeasuredListFocus({
+  const measuredListFocus = useMeasuredListFocus({
     listRef: exerciseListRef,
     viewportHeight,
     keyboardHeight,
     safeAreaBottom: insets.bottom,
     screenName: 'history-edit',
   });
+  const { handleListScrollOffset } = measuredListFocus;
   const exercisePickerKeyboardStyles = getKeyboardAwareBottomSheetStyles({
     keyboardHeight,
     viewportHeight,
@@ -757,7 +763,8 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
         testID="modal-workout-history-edit-session-date-picker"
       />
 
-      <DraggableFlatList
+      <MeasuredFocusProvider controller={measuredListFocus}>
+        <DraggableFlatList
         activationDistance={18}
         autoscrollThreshold={80}
         containerStyle={styles.exerciseList}
@@ -839,8 +846,9 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                 </View>
 
                 <View style={styles.exerciseNoteRow}>
-                  <TextInput
+                  <MeasuredTextInput
                     accessibilityLabel={`Nota do exercício ${item.exercise.name}`}
+                    measuredFocusId={exerciseNoteFieldId}
                     onChangeText={(note) => {
                       updateExerciseRow(item.workoutExercise.id, (exercise) => ({
                         ...exercise,
@@ -850,11 +858,8 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                         },
                       }));
                     }}
-                    onFocus={() => revealFocusable(exerciseNoteFieldId)}
-                    onLayout={registerFocusableLayout(exerciseNoteFieldId)}
                     placeholder="Nota rápida do exercício"
                     placeholderTextColor={colors.textMuted}
-                    ref={registerFocusable(exerciseNoteFieldId)}
                     style={styles.exerciseNoteInput}
                     testID={`input-workout-history-edit-note-${item.workoutExercise.id}`}
                     value={item.workoutExercise.note ?? ''}
@@ -883,6 +888,7 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                         <Field
                           key={`speed-${cardioSet.id}-${cardioSet.speed ?? 'empty'}`}
                           label="Velocidade"
+                          measuredFocusId={getCardioFieldId('speed')}
                           defaultValue={cardioSet.speed != null ? String(cardioSet.speed) : ''}
                           keyboardType="decimal-pad"
                           onEndEditing={(event) =>
@@ -891,9 +897,6 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                               speed: parseNumberInput(event.nativeEvent.text),
                             }))
                           }
-                          inputRef={registerFocusable(getCardioFieldId('speed'))}
-                          onFocus={() => revealFocusable(getCardioFieldId('speed'))}
-                          onLayout={registerFocusableLayout(getCardioFieldId('speed'))}
                           placeholder="Ex.: 12"
                           style={{ flex: 1 }}
                           testID={`input-workout-history-edit-cardio-speed-${cardioSet.id}`}
@@ -901,6 +904,7 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                       ) : null}
                       <Field
                         label="Duração (HH:MM)"
+                        measuredFocusId={getCardioFieldId('duration')}
                         value={cardioDurationInputs[cardioSet.id] ?? ''}
                         onChangeText={(value) =>
                           setCardioDurationInputs((currentState) => ({
@@ -919,9 +923,6 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                             durationSeconds: parseCardioDurationInput(formattedValue),
                           }));
                         }}
-                        inputRef={registerFocusable(getCardioFieldId('duration'))}
-                        onFocus={() => revealFocusable(getCardioFieldId('duration'))}
-                        onLayout={registerFocusableLayout(getCardioFieldId('duration'))}
                         placeholder="00:30"
                         style={{ flex: 1 }}
                         testID={`input-workout-history-edit-cardio-duration-${cardioSet.id}`}
@@ -930,6 +931,7 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                         <Field
                           key={`speed-${cardioSet.id}-${cardioSet.speed ?? 'empty'}`}
                           label="Velocidade"
+                          measuredFocusId={getCardioFieldId('speed')}
                           defaultValue={cardioSet.speed != null ? String(cardioSet.speed) : ''}
                           keyboardType="decimal-pad"
                           onEndEditing={(event) =>
@@ -938,9 +940,6 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                               speed: parseNumberInput(event.nativeEvent.text),
                             }))
                           }
-                          inputRef={registerFocusable(getCardioFieldId('speed'))}
-                          onFocus={() => revealFocusable(getCardioFieldId('speed'))}
-                          onLayout={registerFocusableLayout(getCardioFieldId('speed'))}
                           placeholder="Ex.: 5.2"
                           style={{ flex: 1 }}
                           testID={`input-workout-history-edit-cardio-speed-${cardioSet.id}`}
@@ -952,6 +951,7 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                       <Field
                         key={`distance-${cardioSet.id}-${cardioSet.distanceMeters ?? 'empty'}`}
                         label="Distância (km)"
+                        measuredFocusId={getCardioFieldId('distance')}
                         defaultValue={formatKilometersInputFromMeters(cardioSet.distanceMeters)}
                         keyboardType="decimal-pad"
                         onEndEditing={(event) =>
@@ -960,9 +960,6 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                             distanceMeters: parseKilometersInputToMeters(normalizeKilometersInputOnBlur(event.nativeEvent.text)),
                           }))
                         }
-                        inputRef={registerFocusable(getCardioFieldId('distance'))}
-                        onFocus={() => revealFocusable(getCardioFieldId('distance'))}
-                        onLayout={registerFocusableLayout(getCardioFieldId('distance'))}
                         placeholder="Ex.: 3,5"
                         style={{ flex: 1 }}
                         testID={`input-workout-history-edit-cardio-distance-${cardioSet.id}`}
@@ -971,6 +968,7 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                         <Field
                           key={`elevation-${cardioSet.id}-${cardioSet.elevation ?? 'empty'}`}
                           label="Elevação / nível"
+                          measuredFocusId={getCardioFieldId('elevation')}
                           defaultValue={cardioSet.elevation != null ? String(cardioSet.elevation) : ''}
                           keyboardType="decimal-pad"
                           onEndEditing={(event) =>
@@ -979,9 +977,6 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                               elevation: parseNumberInput(event.nativeEvent.text),
                             }))
                           }
-                          inputRef={registerFocusable(getCardioFieldId('elevation'))}
-                          onFocus={() => revealFocusable(getCardioFieldId('elevation'))}
-                          onLayout={registerFocusableLayout(getCardioFieldId('elevation'))}
                           placeholder="Ex.: 8"
                           style={{ flex: 1 }}
                           testID={`input-workout-history-edit-cardio-elevation-${cardioSet.id}`}
@@ -1092,17 +1087,15 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                               diagnosticScreen="history-edit"
                               diagnosticFieldId={`input-workout-history-edit-weight-${set.id}`}
                               keyboardType="decimal-pad"
+                              measuredFocusId={getSetFieldId(set.id, 'weight')}
                               onEndEditing={(event) =>
                                 updateSet(item.workoutExercise.id, set.id, (currentSet) => ({
                                   ...currentSet,
                                   weightKg: parseNumberInput(event.nativeEvent.text),
                                 }))
                               }
-                              onFocus={() => revealFocusable(getSetFieldId(set.id, 'weight'))}
-                              onLayout={registerFocusableLayout(getSetFieldId(set.id, 'weight'))}
                               placeholder="-"
                               placeholderTextColor={colors.textMuted}
-                              ref={registerFocusable(getSetFieldId(set.id, 'weight'))}
                               style={[styles.cellInput, set.id === activeSetId ? styles.cellInputActive : null]}
                               testID={`input-workout-history-edit-weight-${set.id}`}
                             />
@@ -1114,17 +1107,15 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                               diagnosticScreen="history-edit"
                               diagnosticFieldId={`input-workout-history-edit-reps-${set.id}`}
                               keyboardType="number-pad"
+                              measuredFocusId={getSetFieldId(set.id, 'reps')}
                               onEndEditing={(event) =>
                                 updateSet(item.workoutExercise.id, set.id, (currentSet) => ({
                                   ...currentSet,
                                   reps: parseNumberInput(event.nativeEvent.text),
                                 }))
                               }
-                              onFocus={() => revealFocusable(getSetFieldId(set.id, 'reps'))}
-                              onLayout={registerFocusableLayout(getSetFieldId(set.id, 'reps'))}
                               placeholder="-"
                               placeholderTextColor={colors.textMuted}
-                              ref={registerFocusable(getSetFieldId(set.id, 'reps'))}
                               style={[styles.cellInput, set.id === activeSetId ? styles.cellInputActive : null]}
                               testID={`input-workout-history-edit-reps-${set.id}`}
                             />
@@ -1178,8 +1169,8 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
 
             <Card variant="muted">
               <Field
-                inputRef={registerFocusable('history-workout-note')}
                 label="Notas gerais do treino"
+                measuredFocusId="history-workout-note"
                 multiline
                 onChangeText={(generalNote) =>
                   updateDraft((currentDraft) => ({
@@ -1190,8 +1181,6 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                     },
                   }))
                 }
-                onFocus={() => revealFocusable('history-workout-note')}
-                onLayout={registerFocusableLayout('history-workout-note')}
                 placeholder="Como foi o treino? Algum ajuste geral?"
                 value={draft.workout.generalNote ?? ''}
               />
@@ -1213,7 +1202,8 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
             </View>
           </View>
         }
-      />
+        />
+      </MeasuredFocusProvider>
 
       <Modal animationType="slide" onRequestClose={closeExercisePicker} transparent visible={exercisePickerMode != null}>
         <Pressable
@@ -1479,6 +1469,9 @@ const styles = StyleSheet.create({
     color: colors.primary,
     fontSize: 13,
     letterSpacing: 0.3,
+    includeFontPadding: false,
+    textAlign: 'center',
+    textAlignVertical: 'center',
   },
   cardioFieldsRow: {
     flexDirection: 'row',
@@ -1504,7 +1497,7 @@ const styles = StyleSheet.create({
   tableHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: spacing.xs,
+    paddingHorizontal: spacing.sm,
     paddingBottom: spacing.xs,
     gap: spacing.sm,
   },
@@ -1514,6 +1507,7 @@ const styles = StyleSheet.create({
     color: colors.textTertiary,
     textTransform: 'uppercase',
     letterSpacing: 0.7,
+    textAlign: 'center',
   },
   tableBody: {
     borderWidth: 1,

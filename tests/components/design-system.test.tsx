@@ -1,7 +1,18 @@
 import React from 'react';
 import { ScrollView } from 'react-native';
 
-import { AppScreen, Chip, EmptyState, Field, MetricTile, PrimaryButton, SecondaryButton } from '@/src/shared/design/ui';
+import {
+  AppScreen,
+  Chip,
+  EmptyState,
+  Field,
+  MeasuredTextInput,
+  MetricTile,
+  PrimaryButton,
+  SecondaryButton,
+} from '@/src/shared/design/ui';
+import { MeasuredFocusProvider } from '@/src/shared/design/measured-focus';
+import type { MeasuredFocusController } from '@/src/shared/utils/keyboard';
 import { act, fireEvent, renderScreen } from '@/tests/utils/render';
 
 describe('shared design ui', () => {
@@ -109,5 +120,70 @@ describe('shared design ui', () => {
     scrollToSpy.mockRestore();
     scrollToEndSpy.mockRestore();
     jest.useRealTimers();
+  });
+
+  it('shares measured focus with regular and custom fields while preserving callbacks and refs', () => {
+    const measuredRef = jest.fn();
+    const measuredLayout = jest.fn();
+    const controller: MeasuredFocusController = {
+      cancelMeasuredFocusReveal: jest.fn(),
+      handleScroll: jest.fn(),
+      handleScrollOffset: jest.fn(),
+      registerFocusable: jest.fn(() => measuredRef),
+      registerFocusableLayout: jest.fn(() => measuredLayout),
+      revealFocusable: jest.fn(),
+    };
+    const fieldRef = jest.fn();
+    const customRef = jest.fn();
+    const fieldFocus = jest.fn();
+    const fieldBlur = jest.fn();
+    const customFocus = jest.fn();
+    const customBlur = jest.fn();
+    const customLayout = jest.fn();
+
+    const screen = renderScreen(
+      <MeasuredFocusProvider controller={controller}>
+        <Field
+          inputRef={fieldRef}
+          label="Campo comum"
+          measuredFocusId="field-explicit-id"
+          onBlur={fieldBlur}
+          onFocus={fieldFocus}
+          testID="field-test-id"
+          value=""
+        />
+        <MeasuredTextInput
+          measuredFocusId="custom-explicit-id"
+          onBlur={customBlur}
+          onFocus={customFocus}
+          onLayout={customLayout}
+          ref={customRef}
+          testID="custom-test-id"
+          value=""
+        />
+      </MeasuredFocusProvider>,
+    );
+
+    fireEvent(screen.getByTestId('field-test-id'), 'focus');
+    fireEvent(screen.getByTestId('field-test-id'), 'blur');
+    fireEvent(screen.getByTestId('custom-test-id'), 'layout', {
+      nativeEvent: { layout: { y: 300, height: 48 } },
+    });
+    fireEvent(screen.getByTestId('custom-test-id'), 'focus');
+    fireEvent(screen.getByTestId('custom-test-id'), 'blur');
+
+    expect(controller.registerFocusable).toHaveBeenCalledWith('field-explicit-id');
+    expect(controller.registerFocusable).toHaveBeenCalledWith('custom-explicit-id');
+    expect(controller.revealFocusable).toHaveBeenNthCalledWith(1, 'field-explicit-id');
+    expect(controller.revealFocusable).toHaveBeenNthCalledWith(2, 'custom-explicit-id');
+    expect(controller.cancelMeasuredFocusReveal).toHaveBeenCalledTimes(2);
+    expect(measuredLayout).toHaveBeenCalledTimes(1);
+    expect(fieldFocus).toHaveBeenCalledTimes(1);
+    expect(fieldBlur).toHaveBeenCalledTimes(1);
+    expect(customFocus).toHaveBeenCalledTimes(1);
+    expect(customBlur).toHaveBeenCalledTimes(1);
+    expect(customLayout).toHaveBeenCalledTimes(1);
+    expect(fieldRef).toHaveBeenCalled();
+    expect(customRef).toHaveBeenCalled();
   });
 });

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-import { BodyMeasurement } from '@/src/shared/types/domain';
 import { database, createEntityBase, getAppUser, writeAuditLog } from '@/src/shared/db/database';
+import { AnalyticsPeriod, BodyMeasurement } from '@/src/shared/types/domain';
 import { nowIso } from '@/src/shared/utils/date';
 import { getPeriodWindow } from '@/src/modules/progress/analytics';
 
@@ -40,7 +40,7 @@ const mapMeasurementRow = (row: Record<string, unknown>): BodyMeasurement => ({
   note: row.note == null ? null : String(row.note),
 });
 
-export const listBodyMeasurements = (period: '7d' | '30d' | '3m' | '1y' | 'all' = 'all') => {
+export const listBodyMeasurements = (period: AnalyticsPeriod = 'all') => {
   const window = getPeriodWindow(period);
   const rows = window.startDayKey
     ? database.getAllSync<Record<string, unknown>>(
@@ -64,7 +64,7 @@ export const listBodyMeasurements = (period: '7d' | '30d' | '3m' | '1y' | 'all' 
   return rows.map(mapMeasurementRow);
 };
 
-export const listBodyMeasurementsWithContext = (period: '7d' | '30d' | '3m' | '1y' | 'all' = 'all') => {
+export const listBodyMeasurementsWithContext = (period: AnalyticsPeriod = 'all') => {
   const window = getPeriodWindow(period);
   const params = window.startDayKey ? [window.startDayKey, window.endDayKey] : [];
   const rows = database.getAllSync<{

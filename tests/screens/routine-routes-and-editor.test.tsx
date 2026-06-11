@@ -115,6 +115,35 @@ describe('Routine routes and editor', () => {
     expect(consumeHomeSuccessNotice()).toBe('Treino salvo com sucesso');
   });
 
+  it('lets the user mark routine set types before saving a standard routine', async () => {
+    (getRoutineDetails as jest.Mock).mockReturnValue(null);
+
+    const screen = renderScreen(<NewRoutineScreen />);
+
+    fireEvent.changeText(screen.getByLabelText('Nome do treino'), 'Treino com falha');
+    fireEvent.changeText(screen.getByTestId('input-routine-editor-search'), 'Supino');
+    fireEvent.press(screen.getByTestId('item-routine-editor-search-exercise-1'));
+    fireEvent.press(screen.getByLabelText('Alterar tipo da série 3 de Supino reto'));
+    fireEvent.press(screen.getByTestId('btn-routine-editor-save'));
+
+    await waitFor(() =>
+      expect(saveRoutine).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Treino com falha',
+          exercises: [
+            expect.objectContaining({
+              exerciseId: 'exercise-1',
+              targetSets: 3,
+              warmupEnabled: false,
+              setTypes: ['normal', 'normal', 'failure'],
+            }),
+          ],
+        }),
+        undefined,
+      ),
+    );
+  });
+
   it('uses a direct placeholder in the routine exercise search field', () => {
     (getRoutineDetails as jest.Mock).mockReturnValue(null);
 
@@ -159,6 +188,9 @@ describe('Routine routes and editor', () => {
 
     const screen = renderScreen(<NewRoutineScreen />);
     const scrollView = screen.UNSAFE_getByType(ScrollView);
+
+    expect(keyboardShowListeners).toHaveLength(1);
+    expect(keyboardHideListeners).toHaveLength(1);
 
     act(() => {
       keyboardShowListeners.forEach((listener) => listener({ endCoordinates: { height: 280 } }));

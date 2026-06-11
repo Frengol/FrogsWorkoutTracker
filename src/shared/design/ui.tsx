@@ -1,20 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import {
   type ComponentProps,
-  createContext,
-  type MutableRefObject,
   type Ref,
   type RefObject,
   PropsWithChildren,
   ReactNode,
   useCallback,
-  useContext,
-  useEffect,
   useRef,
-  useState,
 } from 'react';
 import {
-  Keyboard,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Pressable,
@@ -31,32 +25,14 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useMeasuredScrollViewFocus } from '@/src/shared/utils/keyboard';
+import { useKeyboardHeight, useMeasuredScrollViewFocus } from '@/src/shared/utils/keyboard';
 
+import { MeasuredFocusProvider, MeasuredTextInput, useMeasuredFocusField } from './measured-focus';
 import { colors, radii, shadows, spacing, typography } from './tokens';
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
-type MeasuredFocusContextValue = {
-  cancelMeasuredFocusReveal: () => void;
-  registerFocusable: (fieldId: string) => (node: TextInput | null) => void;
-  registerFocusableLayout: (fieldId: string) => (event: Parameters<NonNullable<TextInputProps['onLayout']>>[0]) => void;
-  revealFocusable: (fieldId: string) => void;
-};
 
-const MeasuredFocusContext = createContext<MeasuredFocusContextValue | null>(null);
-
-const assignInputRef = (ref: Ref<TextInput> | undefined, node: TextInput | null) => {
-  if (!ref) {
-    return;
-  }
-
-  if (typeof ref === 'function') {
-    ref(node);
-    return;
-  }
-
-  (ref as MutableRefObject<TextInput | null>).current = node;
-};
+export { MeasuredTextInput };
 
 export const AppScreen = ({
   children,
@@ -86,9 +62,9 @@ export const AppScreen = ({
   const { height: viewportHeight } = useWindowDimensions();
   const internalScrollRef = useRef<ScrollView | null>(null);
   const resolvedScrollRef = scrollRef ?? internalScrollRef;
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const isMeasuredFocusEnabled = scroll && Boolean(measuredFocusScreenName);
   const isKeyboardAware = keyboardAware || isMeasuredFocusEnabled;
+  const keyboardHeight = useKeyboardHeight(scroll && isKeyboardAware);
   const baseContentPaddingBottom = noBottomPadding
     ? 0
     : scroll
@@ -108,24 +84,6 @@ export const AppScreen = ({
     screenName: measuredFocusScreenName ?? 'app-screen',
   });
 
-  useEffect(() => {
-    if (!scroll || !isKeyboardAware) {
-      return undefined;
-    }
-
-    const showSubscription = Keyboard.addListener('keyboardDidShow', (event) => {
-      setKeyboardHeight(event.endCoordinates?.height ?? 0);
-    });
-    const hideSubscription = Keyboard.addListener('keyboardDidHide', () => {
-      setKeyboardHeight(0);
-    });
-
-    return () => {
-      showSubscription.remove();
-      hideSubscription.remove();
-    };
-  }, [isKeyboardAware, scroll]);
-
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       if (isMeasuredFocusEnabled) {
@@ -136,8 +94,6 @@ export const AppScreen = ({
     },
     [isMeasuredFocusEnabled, measuredFocus, onScroll],
   );
-
-  const contextValue = isMeasuredFocusEnabled ? measuredFocus : null;
 
   const body = scroll ? (
     <ScrollView
@@ -156,7 +112,7 @@ export const AppScreen = ({
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.screen, style]} testID={testID}>
-      <MeasuredFocusContext.Provider value={contextValue}>{body}</MeasuredFocusContext.Provider>
+      {isMeasuredFocusEnabled ? <MeasuredFocusProvider controller={measuredFocus}>{body}</MeasuredFocusProvider> : body}
     </SafeAreaView>
   );
 };
@@ -393,6 +349,7 @@ export const Field = ({
   inputRef,
   containerTestID,
   measuredFocusDisabled = false,
+  measuredFocusId,
   ...props
 }: TextInputProps & {
   label: string;
@@ -401,48 +358,28 @@ export const Field = ({
   inputRef?: Ref<TextInput>;
   containerTestID?: string;
   measuredFocusDisabled?: boolean;
+  measuredFocusId?: string;
 }) => {
-  const measuredFocus = useContext(MeasuredFocusContext);
-  const measuredFieldId = !measuredFocusDisabled && props.testID ? props.testID : null;
-  const measuredRef = measuredFieldId ? measuredFocus?.registerFocusable(measuredFieldId) : undefined;
-  const measuredLayout = measuredFieldId ? measuredFocus?.registerFocusableLayout(measuredFieldId) : undefined;
-
-  const setInputRef = useCallback(
-    (node: TextInput | null) => {
-      measuredRef?.(node);
-      assignInputRef(inputRef, node);
-    },
-    [inputRef, measuredRef],
-  );
+  const measuredField = useMeasuredFocusField({
+    inputRef,
+    measuredFocusDisabled,
+    measuredFocusId,
+    onBlur: props.onBlur,
+    onFocus: props.onFocus,
+    onLayout: props.onLayout,
+    testID: props.testID,
+  });
 
   return (
     <View style={style} testID={containerTestID}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
-        ref={setInputRef}
         accessibilityLabel={props.accessibilityLabel ?? label}
         placeholderTextColor={colors.textMuted}
         selectionColor={colors.primary}
         style={[styles.fieldInput, inputStyle]}
         {...props}
-        onBlur={(event) => {
-          if (measuredFieldId) {
-            measuredFocus?.cancelMeasuredFocusReveal();
-          }
-          props.onBlur?.(event);
-        }}
-        onFocus={(event) => {
-          if (measuredFieldId) {
-            measuredFocus?.revealFocusable(measuredFieldId);
-          }
-          props.onFocus?.(event);
-        }}
-        onLayout={(event) => {
-          if (measuredFieldId) {
-            measuredLayout?.(event);
-          }
-          props.onLayout?.(event);
-        }}
+        {...measuredField}
       />
     </View>
   );

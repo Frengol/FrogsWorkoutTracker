@@ -156,6 +156,20 @@ describe('measured focus hooks', () => {
     expect(scrollToOffset).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the measured focus controller stable when its dependencies do not change', () => {
+    let api!: ListFocusApi;
+    const onReady = jest.fn((nextApi: ListFocusApi) => {
+      api = nextApi;
+    });
+    const screen = render(React.createElement(ListHarness, { keyboardHeight: 320, onReady }));
+    const firstApi = api;
+
+    screen.update(React.createElement(ListHarness, { keyboardHeight: 320, onReady }));
+
+    expect(api).toBe(firstApi);
+    expect(onReady).toHaveBeenCalledTimes(1);
+  });
+
   it('accepts the confirmed list offset before allowing another measured scroll', () => {
     jest.useFakeTimers();
     let api!: ListFocusApi;
@@ -288,7 +302,11 @@ describe('measured focus hooks', () => {
     const zeroKeyboardMeasures = getDiagnosticEvents().filter(
       (event) => event.type === 'measure' && event.fieldId === 'field' && event.keyboardHeight === 0,
     );
+    const openKeyboardMeasures = getDiagnosticEvents().filter(
+      (event) => event.type === 'measure' && event.fieldId === 'field' && event.keyboardHeight === 320,
+    );
     expect(scrollToOffset).toHaveBeenCalledTimes(1);
     expect(zeroKeyboardMeasures).toHaveLength(1);
+    expect(openKeyboardMeasures).toHaveLength(1);
   });
 });

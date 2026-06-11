@@ -37,7 +37,7 @@ export function RestOverlayController() {
   const restFinishedAt = useWorkoutUiStore((state) => state.restFinishedAt);
   const dismissedRestInstanceKey = useWorkoutUiStore((state) => state.dismissedRestInstanceKey);
   const dismissCurrentRestOverlay = useWorkoutUiStore((state) => state.dismissCurrentRestOverlay);
-  const { restOverlayEnabled } = useAppBootstrap();
+  const { restOverlayEnabled, restTimerDisplayFormat } = useAppBootstrap();
 
   const dismissedCurrentRest = useMemo(
     () => Boolean(restInstanceKey && dismissedRestInstanceKey === restInstanceKey),
@@ -186,6 +186,7 @@ export function RestOverlayController() {
       sourceSetId: restSourceSetId,
       endsAtMs: restEndsAt,
       isFinished: Boolean(restFinishedAt) || markExpiredRestIfNeeded(),
+      restTimerDisplayFormat,
     })
       .catch(() =>
         showRestOverlay({
@@ -193,10 +194,11 @@ export function RestOverlayController() {
           sourceSetId: restSourceSetId,
           endsAtMs: restEndsAt,
           isFinished: Boolean(useWorkoutUiStore.getState().restFinishedAt),
+          restTimerDisplayFormat,
         }),
       )
       .catch(() => undefined);
-  }, [restEndsAt, restFinishedAt, restSourceSetId, restWorkoutId, shouldShowOverlay, shouldUseAndroidOverlay]);
+  }, [restEndsAt, restFinishedAt, restSourceSetId, restTimerDisplayFormat, restWorkoutId, shouldShowOverlay, shouldUseAndroidOverlay]);
 
   return null;
 }

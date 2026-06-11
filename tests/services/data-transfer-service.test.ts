@@ -778,6 +778,7 @@ describe('data transfer service', () => {
             private_link: 'https://exemplo.local/supino',
             superset_group: 'A',
             warmup_enabled: 1,
+            set_type_sequence_json: JSON.stringify(['warmup', 'normal', 'failure', 'normal']),
             exercise_slug: 'plate-pinch-hold',
             exercise_name: 'Pinça com anilhas',
             muscle_group: 'forearms',
@@ -811,6 +812,7 @@ describe('data transfer service', () => {
               targetSets: 4,
               targetRepsLabel: '8-10',
               warmupEnabled: true,
+              setTypes: ['warmup', 'normal', 'failure', 'normal'],
               exercise: expect.objectContaining({
                 id: 'exercise-1',
                 slug: 'plate-pinch-hold',
@@ -1039,6 +1041,7 @@ describe('data transfer service', () => {
               privateLink: '',
               supersetGroup: 'A',
               warmupEnabled: true,
+              setTypes: ['warmup', 'normal', 'failure', 'normal'],
               exercise: {
                 id: 'exercise-existing',
                 slug: 'supino-reto',
@@ -1111,6 +1114,13 @@ describe('data transfer service', () => {
     );
     expect(database.runSync).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO routines'), expect.any(String), expect.any(String), expect.any(String), null, expect.any(Number), expect.any(Number), null, expect.any(String), null, expect.any(String), expect.any(String), 'Upper importado', 'Rotina compartilhada', 'copied', expect.any(Number), 1);
     expect(summary.routineExerciseIds).toHaveLength(2);
+    const routineExerciseInsertCalls = (database.runSync as jest.Mock).mock.calls.filter(([sql]) =>
+      String(sql).includes('INSERT INTO routine_exercises'),
+    );
+    expect(routineExerciseInsertCalls.map((call) => call[25])).toEqual([
+      JSON.stringify(['warmup', 'normal', 'failure', 'normal']),
+      JSON.stringify(['normal', 'normal', 'normal']),
+    ]);
     expect(summary.exerciseGroups).toEqual([
       expect.objectContaining({
         importedName: 'Supino reto',
@@ -1148,6 +1158,7 @@ describe('data transfer service', () => {
               privateLink: '',
               supersetGroup: '',
               warmupEnabled: false,
+              setTypes: ['normal', 'failure', 'normal', 'normal'],
               exercise: {
                 id: 'exercise-imported-supino',
                 slug: 'supino-importado',
@@ -1204,6 +1215,7 @@ describe('data transfer service', () => {
       }),
     ]);
     expect(routineExerciseInsert[12]).toBe('exercise-existing-supino');
+    expect(routineExerciseInsert[25]).toBe(JSON.stringify(['normal', 'failure', 'normal', 'normal']));
   });
 
   it('keeps exact custom Frogs routine exercise matches visible for review', async () => {
@@ -2338,10 +2350,44 @@ describe('data transfer service', () => {
     expect(restored.status).toBe('success');
     expect(clearTable).toHaveBeenCalled();
     expect(insertRow).toHaveBeenCalledWith('users', { id: 'user-1' });
-    expect(insertRow).toHaveBeenCalledWith('user_preferences', { id: 'prefs-1', week_starts_on: 1 });
+    expect(insertRow).toHaveBeenCalledWith('user_preferences', {
+      id: 'prefs-1',
+      week_starts_on: 1,
+      rest_timer_display_format: 'seconds',
+    });
     expect(insertRow).toHaveBeenCalledWith('workouts', { id: 'workout-1', title: 'Treino A' });
     expect(insertRow).toHaveBeenCalledWith('body_measurements', { id: 'measurement-1', recorded_at: '2026-03-27T10:00:00.000Z' });
     expect(refreshAnalyticsCaches).toHaveBeenCalled();
+  });
+
+  it('keeps valid backup rest timer display formats and normalizes unknown values to seconds', () => {
+    const restorePreference = (restTimerDisplayFormat: string) => {
+      restoreBackupTextForTests(
+        JSON.stringify({
+          version: 1,
+          exportedAt: '2026-03-27T10:00:00.000Z',
+          deviceId: 'device-1',
+          tables: {
+            users: [{ id: 'user-1' }],
+            user_preferences: [{ id: 'prefs-1', rest_timer_display_format: restTimerDisplayFormat }],
+          },
+        }),
+        'frog-backup-v1.json',
+      );
+    };
+
+    restorePreference('minutes_seconds');
+    expect(insertRow).toHaveBeenCalledWith('user_preferences', {
+      id: 'prefs-1',
+      rest_timer_display_format: 'minutes_seconds',
+    });
+
+    (insertRow as jest.Mock).mockClear();
+    restorePreference('legacy_format');
+    expect(insertRow).toHaveBeenCalledWith('user_preferences', {
+      id: 'prefs-1',
+      rest_timer_display_format: 'seconds',
+    });
   });
 
   it('restores Android auto backup payloads without recreating media rows', () => {

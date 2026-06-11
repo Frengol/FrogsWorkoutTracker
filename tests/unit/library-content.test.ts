@@ -106,4 +106,29 @@ describe('library content', () => {
       modality: 'strength',
     });
   });
+
+  it('classifies adductor and abductor machines without inflating unrelated secondary muscles', () => {
+    const exerciseBySlug = new Map(exerciseCatalog.map((entry) => [entry.slug, entry]));
+
+    expect(exerciseBySlug.get('seated-hip-abduction-machine')).toMatchObject({
+      name: 'Cadeira abdutora',
+      muscleGroup: 'glutes',
+      secondaryMuscles: [],
+    });
+    expect(exerciseBySlug.get('plate-loaded-hip-abduction')).toMatchObject({
+      name: 'Abdutora articulada',
+      muscleGroup: 'glutes',
+      secondaryMuscles: [],
+    });
+    expect(exerciseBySlug.get('seated-hip-adduction-machine')).toMatchObject({
+      name: 'Cadeira adutora',
+      muscleGroup: 'adductors',
+      secondaryMuscles: [],
+    });
+    expect(exerciseBySlug.get('plate-loaded-hip-adduction')).toMatchObject({
+      name: 'Adutora articulada',
+      muscleGroup: 'adductors',
+      secondaryMuscles: [],
+    });
+  });
 });

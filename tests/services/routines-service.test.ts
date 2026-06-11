@@ -178,6 +178,7 @@ describe('routines service', () => {
           privateLink: '',
           supersetGroup: '',
           warmupEnabled: true,
+          setTypes: ['warmup', 'normal', 'failure', 'normal'],
         },
         {
           exerciseId: 'exercise-2',
@@ -188,6 +189,7 @@ describe('routines service', () => {
           privateLink: 'https://example.com',
           supersetGroup: 'A',
           warmupEnabled: false,
+          setTypes: ['normal', 'normal', 'normal'],
         },
       ],
     });
@@ -243,7 +245,7 @@ describe('routines service', () => {
       'entity-2',
       'exercise-1',
       0,
-      4,
+      3,
       '6-8',
       120,
       null,
@@ -254,6 +256,7 @@ describe('routines service', () => {
       '',
       '',
       1,
+      JSON.stringify(['warmup', 'normal', 'failure', 'normal']),
     );
     expect(database.runSync).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO routine_exercises'),
@@ -281,6 +284,7 @@ describe('routines service', () => {
       'https://example.com',
       'A',
       0,
+      JSON.stringify(['normal', 'normal', 'normal']),
     );
     expect(writeAuditLog).toHaveBeenCalledWith('routine', 'entity-2', 'created', {
       name: 'Treino A',
@@ -343,6 +347,7 @@ describe('routines service', () => {
             privateLink: '',
             supersetGroup: '',
             warmupEnabled: false,
+            setTypes: ['normal', 'failure', 'normal', 'failure', 'normal'],
           },
         ],
       },
@@ -388,6 +393,7 @@ describe('routines service', () => {
       '',
       '',
       0,
+      JSON.stringify(['normal', 'failure', 'normal', 'failure', 'normal']),
     );
     expect(writeAuditLog).toHaveBeenCalledWith('routine', 'routine-1', 'updated', {
       name: 'Treino B',
@@ -420,6 +426,7 @@ describe('routines service', () => {
         private_link: '',
         superset_group: '',
         warmup_enabled: 1,
+        set_type_sequence_json: JSON.stringify(['warmup', 'normal', 'failure', 'normal']),
       },
     ]);
 
@@ -430,6 +437,34 @@ describe('routines service', () => {
       name: 'Treino base - Cópia',
       exercises: 1,
     });
+    expect(database.runSync).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO routine_exercises'),
+      expect.any(String),
+      expect.any(String),
+      expect.any(String),
+      null,
+      1,
+      3,
+      null,
+      'local_only',
+      null,
+      'device-1',
+      'entity-2',
+      'exercise-1',
+      0,
+      3,
+      '6-8',
+      120,
+      null,
+      null,
+      null,
+      null,
+      'Cadência controlada',
+      '',
+      '',
+      1,
+      JSON.stringify(['warmup', 'normal', 'failure', 'normal']),
+    );
 
     (database.getFirstSync as jest.Mock).mockReset();
     (database.getFirstSync as jest.Mock).mockReturnValue(null);

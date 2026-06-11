@@ -1,12 +1,19 @@
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppState, Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { useAppUpdateStatus } from '@/src/modules/app-update/service';
 import { getIdentitySnapshot, saveLocalProfileSettings } from '@/src/modules/identity/service';
 import { syncWorkoutReminderNotifications } from '@/src/modules/notifications/service';
+import {
+  formatRestTimerInput,
+  normalizeRestTimerDisplayFormat,
+  normalizeRestTimerInput,
+  parseRestTimerInputSeconds,
+  restTimerDisplayFormatOptions,
+} from '@/src/modules/workouts/rest-timer-display';
+import { RestTimerInput } from '@/src/modules/workouts/rest-timer-input';
 import {
   isOverlayPermissionGranted,
   openAppDetailsSettings,
@@ -18,12 +25,21 @@ import {
   exportDiagnosticLogs,
   isDiagnosticsEnabled,
 } from '@/src/shared/diagnostics/service';
-import { AppScreen, Card, Chip, Field, PrimaryButton, ScreenHeader, SecondaryButton, SectionTitle } from '@/src/shared/design/ui';
+import {
+  AppScreen,
+  Card,
+  Chip,
+  Field,
+  PrimaryButton,
+  ScreenHeader,
+  SecondaryButton,
+  SectionTitle,
+} from '@/src/shared/design/ui';
 import { colors, radii, spacing, typography } from '@/src/shared/design/tokens';
 import { TimePickerModal } from '@/src/shared/design/time-picker-modal';
 import { useAppBootstrap } from '@/src/shared/config/app-bootstrap';
 import { routes } from '@/src/shared/navigation/routes';
-import { useKeyboardHeight, useMeasuredScrollViewFocus } from '@/src/shared/utils/keyboard';
+import type { RestTimerDisplayFormat } from '@/src/shared/types/domain';
 
 const experienceOptions = ['beginner', 'intermediate', 'advanced'] as const;
 const unitOptions = ['metric', 'imperial'] as const;
@@ -43,32 +59,19 @@ export default function SettingsScreen() {
   const snapshot = useMemo(() => getIdentitySnapshot(), []);
   const { refresh } = useAppBootstrap();
   const isAndroid = Platform.OS === 'android';
-  const scrollRef = useRef<ScrollView | null>(null);
-  const insets = useSafeAreaInsets();
-  const { height: viewportHeight } = useWindowDimensions();
-  const keyboardHeight = useKeyboardHeight(true);
-  const {
-    cancelMeasuredFocusReveal,
-    handleScrollViewScroll,
-    registerFocusable,
-    registerFocusableLayout,
-    revealFocusable,
-  } = useMeasuredScrollViewFocus({
-    scrollRef,
-    viewportHeight,
-    keyboardHeight,
-    safeAreaBottom: insets.bottom,
-    screenName: 'settings',
-  });
+  const initialRestTimerDisplayFormat = normalizeRestTimerDisplayFormat(snapshot.preferences?.restTimerDisplayFormat);
   const [displayName, setDisplayName] = useState(snapshot.user?.displayName ?? '');
   const [experienceLevel, setExperienceLevel] = useState<'beginner' | 'intermediate' | 'advanced'>(
     snapshot.user?.experienceLevel ?? 'intermediate',
   );
   const [unitSystem, setUnitSystem] = useState<'metric' | 'imperial'>(snapshot.user?.unitSystem ?? 'metric');
-  const [defaultRestSeconds, setDefaultRestSeconds] = useState(String(snapshot.preferences?.defaultRestSeconds ?? 90));
+  const [defaultRestSeconds, setDefaultRestSeconds] = useState(() =>
+    formatRestTimerInput(snapshot.preferences?.defaultRestSeconds ?? 90, initialRestTimerDisplayFormat),
+  );
   const [weekStartsOn, setWeekStartsOn] = useState<0 | 1>(snapshot.preferences?.weekStartsOn ?? 1);
   const [keepAwake, setKeepAwake] = useState(snapshot.preferences?.keepAwake ?? true);
   const [restOverlayEnabled, setRestOverlayEnabled] = useState(snapshot.preferences?.restOverlayEnabled ?? false);
+  const [restTimerDisplayFormat, setRestTimerDisplayFormat] = useState<RestTimerDisplayFormat>(initialRestTimerDisplayFormat);
   const [restTimerNotificationEnabled, setRestTimerNotificationEnabled] = useState(
     snapshot.notifications?.restTimerNotificationEnabled ?? true,
   );
@@ -110,9 +113,27 @@ export default function SettingsScreen() {
               ? 'Instalando atualização...'
               : appUpdateState.status === 'error'
                 ? 'Não foi possível verificar agora.'
-                : appUpdateState.status === 'unsupported' || appUpdateState.status === 'unavailable'
-                  ? 'Atualizações pela Google Play indisponíveis neste aparelho'
-                  : 'Você está na versão mais atualizada';
+              : appUpdateState.status === 'unsupported' || appUpdateState.status === 'unavailable'
+                ? 'Atualizações pela Google Play indisponíveis neste aparelho'
+                : 'Você está na versão mais atualizada';
+  const defaultRestInputLabel =
+    restTimerDisplayFormat === 'minutes_seconds' ? 'Descanso padrão (MM:SS)' : 'Descanso padrão (segundos)';
+  const defaultRestInputPlaceholder = restTimerDisplayFormat === 'minutes_seconds' ? '01:30' : '90';
+
+  const handleRestTimerDisplayFormatSelect = (nextFormat: RestTimerDisplayFormat) => {
+    if (nextFormat === restTimerDisplayFormat) {
+      return;
+    }
+
+    const parsedSeconds = parseRestTimerInputSeconds(defaultRestSeconds, restTimerDisplayFormat);
+    setRestTimerDisplayFormat(nextFormat);
+    setDefaultRestSeconds(formatRestTimerInput(parsedSeconds, nextFormat));
+  };
+
+  const handleDefaultRestEndEditing = (value: string) => {
+    const parsedSeconds = parseRestTimerInputSeconds(value, restTimerDisplayFormat);
+    setDefaultRestSeconds(formatRestTimerInput(parsedSeconds, restTimerDisplayFormat));
+  };
 
   const refreshOverlayPermission = useCallback(() => {
     if (!isAndroid) {
@@ -192,10 +213,11 @@ export default function SettingsScreen() {
         displayName,
         experienceLevel,
         unitSystem,
-        defaultRestSeconds: Number(defaultRestSeconds) || 90,
+        defaultRestSeconds: parseRestTimerInputSeconds(defaultRestSeconds, restTimerDisplayFormat),
         weekStartsOn,
         keepAwake,
         restOverlayEnabled,
+        restTimerDisplayFormat,
         restTimerNotificationEnabled,
         prNotificationEnabled,
         remindersEnabled,
@@ -250,9 +272,6 @@ export default function SettingsScreen() {
       scroll
       keyboardAware
       measuredFocusScreenName="settings"
-      onScroll={handleScrollViewScroll}
-      scrollEventThrottle={16}
-      scrollRef={scrollRef}
       testID="screen-settings">
       <ScreenHeader
         eyebrow="Configurações"
@@ -267,13 +286,37 @@ export default function SettingsScreen() {
       </Card>
 
       <SectionTitle>Perfil de treino</SectionTitle>
-      <Card variant="muted">
+      <Card variant="muted" testID="card-settings-training-profile">
         <Text style={styles.label}>Nível</Text>
         <ChipRow
           items={experienceOptions.map((item) => ({ value: item, label: getExperienceLevelLabel(item) }))}
           selected={experienceLevel}
           onSelect={(value) => setExperienceLevel(value as typeof experienceLevel)}
         />
+
+        <Text style={styles.label}>Formato do descanso</Text>
+        <ChipRow
+          items={restTimerDisplayFormatOptions}
+          selected={restTimerDisplayFormat}
+          onSelect={(value) => handleRestTimerDisplayFormatSelect(value as RestTimerDisplayFormat)}
+          getTestID={(value) => `btn-settings-rest-format-${value === 'minutes_seconds' ? 'minutes-seconds' : value}`}
+        />
+
+        <View style={styles.restRow} testID="row-settings-default-rest">
+          <Text style={[styles.label, styles.restLabel]}>{defaultRestInputLabel}</Text>
+          <RestTimerInput
+            accessibilityLabel={defaultRestInputLabel}
+            keyboardType="number-pad"
+            measuredFocusId="settings-default-rest"
+            value={defaultRestSeconds}
+            onChangeText={(value) => setDefaultRestSeconds(normalizeRestTimerInput(value, restTimerDisplayFormat))}
+            onEndEditing={(event) => handleDefaultRestEndEditing(event.nativeEvent.text)}
+            placeholder={defaultRestInputPlaceholder}
+            placeholderTextColor={colors.textMuted}
+            style={styles.restInput}
+            testID="input-settings-default-rest-seconds"
+          />
+        </View>
 
         <Text style={styles.label}>Unidades</Text>
         <ChipRow
@@ -297,27 +340,10 @@ export default function SettingsScreen() {
             testID="btn-settings-week-monday"
           />
         </View>
-
-        <View style={styles.restRow}>
-          <Text style={[styles.label, styles.restLabel]}>Descanso padrão (segundos)</Text>
-          <TextInput
-            accessibilityLabel="Descanso padrão (segundos)"
-            keyboardType="number-pad"
-            value={defaultRestSeconds}
-            onChangeText={setDefaultRestSeconds}
-            onBlur={cancelMeasuredFocusReveal}
-            onFocus={() => revealFocusable('settings-default-rest')}
-            onLayout={registerFocusableLayout('settings-default-rest')}
-            placeholderTextColor={colors.textMuted}
-            ref={registerFocusable('settings-default-rest')}
-            style={styles.restInput}
-            testID="input-settings-default-rest-seconds"
-          />
-        </View>
       </Card>
 
       <SectionTitle>Experiência ao vivo</SectionTitle>
-      <Card variant="muted">
+      <Card variant="muted" testID="card-settings-live-experience">
         <PreferenceRow label="Manter tela acordada" value={keepAwake} onChange={setKeepAwake} />
         {isAndroid ? (
           <>
@@ -516,14 +542,22 @@ const ChipRow = ({
   items,
   selected,
   onSelect,
+  getTestID,
 }: {
   items: readonly { value: string; label: string }[];
   selected: string;
   onSelect: (value: string) => void;
+  getTestID?: (value: string) => string;
 }) => (
   <View style={styles.inlineRow}>
     {items.map((item) => (
-      <Chip key={item.value} label={item.label} active={item.value === selected} onPress={() => onSelect(item.value)} />
+      <Chip
+        key={item.value}
+        label={item.label}
+        active={item.value === selected}
+        onPress={() => onSelect(item.value)}
+        testID={getTestID?.(item.value)}
+      />
     ))}
   </View>
 );

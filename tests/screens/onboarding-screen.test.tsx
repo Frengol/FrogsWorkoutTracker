@@ -19,6 +19,12 @@ import { routes } from '@/src/shared/navigation/routes';
 import { useAppBootstrap } from '@/src/shared/config/app-bootstrap';
 import { act, fireEvent, renderScreen } from '@/tests/utils/render';
 
+const getDirectElementChildren = (children: React.ReactNode) =>
+  React.Children.toArray(children).filter(React.isValidElement) as React.ReactElement<{
+    children?: React.ReactNode;
+    testID?: string;
+  }>[];
+
 describe('OnboardingScreen', () => {
   it('submits the chosen display name and redirects to home', () => {
     const refresh = jest.fn();
@@ -39,6 +45,19 @@ describe('OnboardingScreen', () => {
     expect(screen.getByText('Métrico')).toBeTruthy();
     expect(screen.getByText('Imperial')).toBeTruthy();
     expect(screen.getByText('Descanso padrão (segundos)')).toBeTruthy();
+    expect(screen.getByText('Formato do descanso')).toBeTruthy();
+    const preferencesCard = screen.getByTestId('card-onboarding-preferences');
+    const preferencesChildren = getDirectElementChildren(preferencesCard.props.children);
+    expect(preferencesChildren[3].props.children).toEqual(
+      expect.arrayContaining([expect.objectContaining({ props: expect.objectContaining({ children: 'Formato do descanso' }) })]),
+    );
+    expect(preferencesChildren[4].props.testID).toBe('row-onboarding-default-rest');
+    expect(screen.getByText('90s')).toBeTruthy();
+    expect(screen.getByText('01:30')).toBeTruthy();
+    expect(screen.queryByText('Segundos')).toBeNull();
+    expect(screen.queryByText('mm:ss')).toBeNull();
+    expect(screen.getByTestId('btn-onboarding-rest-format-seconds').props.accessibilityState.selected).toBe(true);
+    expect(screen.getByTestId('btn-onboarding-rest-format-minutes-seconds').props.accessibilityState.selected).toBe(false);
     expect(screen.getByTestId('btn-onboarding-week-sunday').props.accessibilityState.selected).toBe(true);
     expect(screen.getByTestId('btn-onboarding-week-monday').props.accessibilityState.selected).toBe(false);
     expect(screen.getByTestId('btn-onboarding-unit-metric').props.accessibilityState.selected).toBe(true);
@@ -53,14 +72,19 @@ describe('OnboardingScreen', () => {
     fireEvent.changeText(screen.getByTestId('input-onboarding-display-name'), 'Ana Frog');
     fireEvent.press(screen.getByTestId('btn-onboarding-week-sunday'));
     fireEvent.press(screen.getByTestId('btn-onboarding-unit-imperial'));
-    fireEvent.changeText(screen.getByTestId('input-onboarding-default-rest-seconds'), '120');
+    fireEvent.press(screen.getByTestId('btn-onboarding-rest-format-minutes-seconds'));
+    expect(screen.getByText('Descanso padrão (MM:SS)')).toBeTruthy();
+    expect(screen.getByTestId('input-onboarding-default-rest-seconds').props.value).toBe('01:30');
+    fireEvent.changeText(screen.getByTestId('input-onboarding-default-rest-seconds'), '130');
+    expect(screen.getByTestId('input-onboarding-default-rest-seconds').props.value).toBe('01:30');
     fireEvent.press(screen.getByTestId('btn-onboarding-enter'));
 
     expect(completeOnboarding).toHaveBeenCalledWith({
       displayName: 'Ana Frog',
       unitSystem: 'imperial',
       weekStartsOn: 0,
-      defaultRestSeconds: 120,
+      defaultRestSeconds: 90,
+      restTimerDisplayFormat: 'minutes_seconds',
     });
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(router.replace).toHaveBeenCalledWith(routes.home());
@@ -79,6 +103,7 @@ describe('OnboardingScreen', () => {
       unitSystem: 'metric',
       weekStartsOn: 0,
       defaultRestSeconds: 90,
+      restTimerDisplayFormat: 'seconds',
     });
     expect(refresh).toHaveBeenCalledTimes(1);
   });
@@ -99,6 +124,33 @@ describe('OnboardingScreen', () => {
     );
   });
 
+  it('centers the empty default rest caret while editing the MM:SS input', () => {
+    const screen = renderScreen(<OnboardingScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-onboarding-rest-format-minutes-seconds'));
+    fireEvent.changeText(screen.getByTestId('input-onboarding-default-rest-seconds'), '');
+    fireEvent(screen.getByTestId('input-onboarding-default-rest-seconds'), 'focus');
+
+    const emptyInput = screen.getByTestId('input-onboarding-default-rest-seconds');
+    expect(emptyInput.props.value).toBe('');
+    expect(emptyInput.props.caretHidden).toBe(true);
+    expect(emptyInput.props.placeholder).toBe('');
+    expect(StyleSheet.flatten(screen.getByTestId('input-onboarding-default-rest-seconds-empty-caret').props.style)).toEqual(
+      expect.objectContaining({
+        left: '50%',
+        position: 'absolute',
+      }),
+    );
+
+    fireEvent.changeText(emptyInput, '130');
+
+    const filledInput = screen.getByTestId('input-onboarding-default-rest-seconds');
+    expect(filledInput.props.value).toBe('01:30');
+    expect(filledInput.props.caretHidden).toBe(false);
+    expect(filledInput.props.placeholder).toBe('01:30');
+    expect(screen.queryByTestId('input-onboarding-default-rest-seconds-empty-caret')).toBeNull();
+  });
+
   it('adds extra bottom padding while the keyboard is open', () => {
     const keyboardShowListeners: Array<(event: { endCoordinates?: { height?: number } }) => void> = [];
     const keyboardHideListeners: Array<() => void> = [];
@@ -115,6 +167,9 @@ describe('OnboardingScreen', () => {
 
     const screen = renderScreen(<OnboardingScreen />);
     const scrollView = screen.UNSAFE_getByType(ScrollView);
+
+    expect(keyboardShowListeners).toHaveLength(1);
+    expect(keyboardHideListeners).toHaveLength(1);
 
     act(() => {
       keyboardShowListeners.forEach((listener) => listener({ endCoordinates: { height: 280 } }));

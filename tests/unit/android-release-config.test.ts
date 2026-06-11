@@ -68,4 +68,21 @@ describe('Android release config', () => {
     expect(proguardRules).toContain('java.lang.Object writeReplace();');
     expect(proguardRules).toContain('java.lang.Object readResolve();');
   });
+
+  it('keeps the native rest overlay format payload backward compatible', () => {
+    const overlayModule = readRepoFile('android/app/src/main/java/com/frogworkouttracker/app/RestOverlayModule.kt');
+    const overlayManager = readRepoFile('android/app/src/main/java/com/frogworkouttracker/app/RestOverlayManager.kt');
+
+    expect(overlayModule).toContain('restTimerDisplayFormat');
+    expect(overlayModule).toContain('DEFAULT_REST_TIMER_DISPLAY_FORMAT');
+    expect(overlayManager).toContain('formatRemainingSeconds');
+    expect(overlayManager).toContain('MINUTES_SECONDS_REST_TIMER_DISPLAY_FORMAT');
+    expect(overlayManager).toContain('Encerrado, toque para voltar');
+  });
+
+  it('keeps release runtime Commons IO above vulnerable Maven ranges', () => {
+    const appBuildGradle = readRepoFile('android/app/build.gradle');
+
+    expect(appBuildGradle).toContain('commons-io:commons-io:2.22.0');
+  });
 });

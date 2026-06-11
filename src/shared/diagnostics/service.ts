@@ -279,6 +279,16 @@ export const recordDiagnosticEvent = (event: DiagnosticEventInput) => {
     return;
   }
 
+  const previousEvent = diagnosticEvents[diagnosticEvents.length - 1];
+  if (
+    normalizedEvent.type === 'scroll' &&
+    previousEvent?.type === 'scroll' &&
+    normalizedEvent.screen === previousEvent.screen &&
+    normalizedEvent.offset === previousEvent.offset
+  ) {
+    return;
+  }
+
   diagnosticEvents = [...diagnosticEvents, normalizedEvent].slice(-DIAGNOSTIC_MAX_EVENTS);
   persistDiagnosticBuffer();
 };
