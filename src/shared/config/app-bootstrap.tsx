@@ -1,4 +1,4 @@
-import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, PropsWithChildren, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
 import { AppState } from 'react-native';
@@ -11,6 +11,7 @@ import { Sora_600SemiBold, Sora_700Bold } from '@expo-google-fonts/sora';
 
 import { bootstrapIdentity, getIdentitySnapshot } from '@/src/modules/identity/service';
 import {
+  cancelScheduledNotification,
   initializeLocalNotifications,
   registerNotificationResponseListener,
   syncWorkoutReminderNotifications,
@@ -25,6 +26,8 @@ import {
   recordDiagnosticEvent,
 } from '@/src/shared/diagnostics/service';
 import type { RestTimerDisplayFormat } from '@/src/shared/types/domain';
+import { subscribeLocalDataReplacement } from '@/src/shared/runtime/local-data-replacement';
+import { useWorkoutUiStore } from '@/src/store/use-workout-ui-store';
 
 SplashScreen.preventAutoHideAsync().catch((error) => {
   recordDiagnosticError({
@@ -46,6 +49,17 @@ type BootstrapContextValue = {
 
 const BootstrapContext = createContext<BootstrapContextValue | null>(null);
 
+const readBootstrapState = () => {
+  const snapshot = getIdentitySnapshot();
+  return {
+    ready: true,
+    onboardingCompleted: snapshot.user?.onboardingCompleted ?? false,
+    displayName: snapshot.user?.displayName ?? 'Frog Athlete',
+    restOverlayEnabled: snapshot.preferences?.restOverlayEnabled ?? false,
+    restTimerDisplayFormat: normalizeRestTimerDisplayFormat(snapshot.preferences?.restTimerDisplayFormat),
+  };
+};
+
 export const AppBootstrapProvider = ({ children }: PropsWithChildren) => {
   const [state, setState] = useState(() => ({
     ready: false,
@@ -63,16 +77,11 @@ export const AppBootstrapProvider = ({ children }: PropsWithChildren) => {
     PlusJakartaSans_700Bold,
   });
 
-  const refresh = () => {
-    const snapshot = getIdentitySnapshot();
-    setState({
-      ready: true,
-      onboardingCompleted: snapshot.user?.onboardingCompleted ?? false,
-      displayName: snapshot.user?.displayName ?? 'Frog Athlete',
-      restOverlayEnabled: snapshot.preferences?.restOverlayEnabled ?? false,
-      restTimerDisplayFormat: normalizeRestTimerDisplayFormat(snapshot.preferences?.restTimerDisplayFormat),
-    });
-  };
+  const refresh = useCallback(() => {
+    const nextState = readBootstrapState();
+    setState(nextState);
+    return nextState;
+  }, []);
 
   useEffect(() => {
     if (!fontsLoaded) {
@@ -129,7 +138,7 @@ export const AppBootstrapProvider = ({ children }: PropsWithChildren) => {
           error,
         });
       });
-  }, [fontsLoaded]);
+  }, [fontsLoaded, refresh]);
 
   useEffect(() => {
     try {
@@ -188,6 +197,37 @@ export const AppBootstrapProvider = ({ children }: PropsWithChildren) => {
     };
   }, [state.ready]);
 
+  useEffect(
+    () =>
+      subscribeLocalDataReplacement((event) => {
+        const workoutRuntime = useWorkoutUiStore.getState();
+        const hadActiveRest = Boolean(workoutRuntime.restEndsAt);
+        cancelScheduledNotification(workoutRuntime.restNotificationId).catch(() => undefined);
+        workoutRuntime.clearRest();
+        workoutRuntime.pushPrMessage(null);
+        const restoredState = refresh();
+        syncWorkoutReminderNotifications().catch((error) => {
+          recordDiagnosticError({
+            scope: 'service',
+            operation: 'notifications.syncAfterDataReplacement',
+            code: 'notification_sync_after_data_replacement_failed',
+            error,
+          });
+        });
+        recordDiagnosticEvent({
+          scope: 'app',
+          operation: 'app.runtimeRehydrated',
+          phase: 'success',
+          detail: {
+            source: event.source,
+            restTimerDisplayFormat: restoredState.restTimerDisplayFormat,
+            hadActiveRest,
+          },
+        });
+      }),
+    [refresh],
+  );
+
   useEffect(() => {
     if (state.ready) {
       SplashScreen.hideAsync().catch((error) => {
@@ -210,7 +250,7 @@ export const AppBootstrapProvider = ({ children }: PropsWithChildren) => {
       restTimerDisplayFormat: state.restTimerDisplayFormat,
       refresh,
     }),
-    [state],
+    [refresh, state],
   );
 
   return (

@@ -132,6 +132,36 @@ describe('app update service', () => {
     });
   });
 
+  it('shares one native request between concurrent update checks', async () => {
+    let resolveCheck: (value: unknown) => void = () => undefined;
+    nativeModule().checkForUpdate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCheck = resolve;
+      }),
+    );
+
+    const firstCheck = checkForUpdate();
+    const secondCheck = checkForUpdate();
+
+    expect(nativeModule().checkForUpdate).toHaveBeenCalledTimes(1);
+    expect(recordDiagnosticEvent).toHaveBeenCalledTimes(2);
+
+    resolveCheck({
+      supported: true,
+      updateAvailability: 'notAvailable',
+      installStatus: 'unknown',
+    });
+
+    await expect(firstCheck).resolves.toEqual({ status: 'upToDate' });
+    await expect(secondCheck).resolves.toEqual({ status: 'upToDate' });
+    expect(recordDiagnosticEvent).toHaveBeenCalledWith({
+      scope: 'service',
+      operation: 'appUpdate.check',
+      phase: 'success',
+      detail: { status: 'upToDate' },
+    });
+  });
+
   it('starts and completes the flexible Play update flow through the native module', async () => {
     await expect(startAppUpdate()).resolves.toEqual({
       status: 'downloading',

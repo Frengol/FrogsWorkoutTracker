@@ -48,6 +48,7 @@ const getInitialState = (): AppUpdateState =>
 
 let currentState: AppUpdateState = getInitialState();
 let nativeSubscription: EmitterSubscription | null = null;
+let checkInFlight: Promise<AppUpdateState> | null = null;
 const subscribers = new Set<AppUpdateSubscriber>();
 
 const emitState = (nextState: AppUpdateState) => {
@@ -151,7 +152,7 @@ export const subscribeAppUpdateState = (subscriber: AppUpdateSubscriber) => {
   };
 };
 
-export const checkForUpdate = async () => {
+const performUpdateCheck = async (): Promise<AppUpdateState> => {
   recordDiagnosticEvent({
     scope: 'service',
     operation: 'appUpdate.check',
@@ -179,6 +180,20 @@ export const checkForUpdate = async () => {
     });
     return emitState({ status: 'error', message: FRIENDLY_UPDATE_ERROR });
   }
+};
+
+export const checkForUpdate = () => {
+  if (checkInFlight) {
+    return checkInFlight;
+  }
+
+  const request = performUpdateCheck().finally(() => {
+    if (checkInFlight === request) {
+      checkInFlight = null;
+    }
+  });
+  checkInFlight = request;
+  return request;
 };
 
 export const startAppUpdate = async () => {
@@ -268,6 +283,7 @@ export const useAppUpdateStatus = ({ autoCheck = true }: { autoCheck?: boolean }
 
 export const __resetAppUpdateStateForTests = () => {
   currentState = getInitialState();
+  checkInFlight = null;
   nativeSubscription?.remove();
   nativeSubscription = null;
   subscribers.clear();

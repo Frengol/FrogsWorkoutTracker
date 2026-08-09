@@ -23,6 +23,24 @@ const SAFE_TECHNICAL_ENUM_VALUES = new Set([
   'downloaded',
   'installing',
   'error',
+  'backup_restore',
+  'local_reset',
+  'seconds',
+  'minutes_seconds',
+  'draft',
+  'in_progress',
+  'completed',
+  'discarded',
+  'invalid',
+  'current',
+  'past',
+  'future',
+  'unknown',
+  'zero',
+  'under_minute',
+  'under_hour',
+  'under_six_hours',
+  'over_six_hours',
 ]);
 
 export type DiagnosticLevel = 'info' | 'warn' | 'error';
@@ -150,9 +168,12 @@ const sensitiveDetailKey = (key: string) => {
   const containsSensitiveTerm = /(?:name|title|note|search|query|sql|uri|path|file|weight|load|kg|distance|speed|elevation|rpe|measurement|body|duration|seconds|value|input|offset|keyboard|field|width|height|top|bottom)/i.test(
     key,
   );
+  const containsRawTime = /(?:timestamp|datetime|epoch|(?:started|ended|completed|created|updated|exported|recorded)at)/.test(
+    normalized,
+  );
   const isRepetitionMetric = normalized === 'rep' || normalized === 'reps' || normalized.endsWith('reps') || normalized.includes('repetition');
 
-  return containsSensitiveTerm || isRepetitionMetric;
+  return containsSensitiveTerm || containsRawTime || isRepetitionMetric;
 };
 
 const sanitizeDetail = (detail: unknown) => {

@@ -171,6 +171,42 @@ export const getExerciseById = (exerciseId: string) =>
     (exercise) => ({ found: Boolean(exercise) }),
   );
 
+const getExercisesByIdsInternal = (exerciseIds: string[]) => {
+  const uniqueIds = [...new Set(exerciseIds.filter(Boolean))];
+  if (uniqueIds.length === 0) {
+    return [];
+  }
+
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  const rows = database.getAllSync<Record<string, unknown>>(
+    `SELECT * FROM exercises WHERE id IN (${placeholders})`,
+    ...uniqueIds,
+  );
+  const exercisesById = new Map(
+    rows.map((row) => {
+      const exercise = mapExerciseRow(row) as Exercise;
+      return [exercise.id, exercise] as const;
+    }),
+  );
+
+  return uniqueIds
+    .map((exerciseId) => exercisesById.get(exerciseId))
+    .filter((exercise): exercise is Exercise => Boolean(exercise));
+};
+
+export const getExercisesByIds = (exerciseIds: string[]) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'exercises.loadBatch',
+      errorCode: 'load_exercise_batch_failed',
+      coalesce: true,
+      detail: { requestedCount: new Set(exerciseIds.filter(Boolean)).size },
+    },
+    () => getExercisesByIdsInternal(exerciseIds),
+    (exercises) => ({ resultCount: exercises.length }),
+  );
+
 export type CustomExerciseUsage = {
   workoutExercises: number;
   routineExercises: number;

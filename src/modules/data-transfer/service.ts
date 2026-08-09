@@ -56,7 +56,8 @@ import {
   canonicalizeExerciseBackupTables,
 } from '@/src/modules/exercises/catalog-migration';
 import { equipmentOptions, modalityOptions, muscleGroups } from '@/src/modules/exercises/constants';
-import { getExerciseById, saveCustomExercise } from '@/src/modules/exercises/service';
+import { getExercisesByIds, saveCustomExercise } from '@/src/modules/exercises/service';
+import { publishLocalDataReplacement } from '@/src/shared/runtime/local-data-replacement';
 import {
   detectCsvImportKind,
   inferHevySetType,
@@ -2326,10 +2327,18 @@ const updateImportJob = (
 };
 
 const toImportReview = (row: ImportJobRow, summary: ImportReviewSummary): ImportReview => {
+  const reviewExerciseIds = summary.exerciseGroups.flatMap((group) =>
+    [group.placeholderExerciseId, group.resolvedExerciseId].filter(
+      (exerciseId): exerciseId is string => Boolean(exerciseId),
+    ),
+  );
+  const exercisesById = new Map(
+    getExercisesByIds(reviewExerciseIds).map((exercise) => [exercise.id, exercise]),
+  );
   const groups = summary.exerciseGroups.map((group) => ({
     ...group,
-    placeholderExercise: group.placeholderExerciseId ? getExerciseById(group.placeholderExerciseId) : null,
-    resolvedExercise: group.resolvedExerciseId ? getExerciseById(group.resolvedExerciseId) : null,
+    placeholderExercise: exercisesById.get(group.placeholderExerciseId) ?? null,
+    resolvedExercise: group.resolvedExerciseId ? exercisesById.get(group.resolvedExerciseId) ?? null : null,
   }));
 
   return {
@@ -3278,10 +3287,12 @@ const createBackupRestoreReview = (
             matchedExerciseIsCustom: false,
           }
         : compareImportedExerciseWithExistingBase(draft);
-      const placeholderExerciseId = createImportedExercisePlaceholder(draft);
+      const placeholderExerciseId = canonicalStandardMatch?.id ?? createImportedExercisePlaceholder(draft);
       const matchedExerciseId = canonicalStandardMatch?.id ?? null;
       const status = canonicalStandardMatch ? 'auto_matched' : 'pending';
-      placeholderExerciseIds.push(placeholderExerciseId);
+      if (!canonicalStandardMatch) {
+        placeholderExerciseIds.push(placeholderExerciseId);
+      }
       reviewGroupsByKey.set(reviewKey, {
         key: reviewKey,
         importedName,
@@ -3376,7 +3387,7 @@ const resolveReviewedBackupEnvelope = (summary: ImportReviewSummary): BackupEnve
         throw new Error('Exercício escolhido para a restauração não foi encontrado.');
       }
 
-      const replacementRow = backupExerciseRowsById.get(resolvedExerciseId) ?? getRawExerciseRowById(resolvedExerciseId);
+      const replacementRow = getRawExerciseRowById(resolvedExerciseId) ?? backupExerciseRowsById.get(resolvedExerciseId);
       if (!replacementRow) {
         throw new Error('Exercício escolhido para a restauração não foi encontrado.');
       }
@@ -3419,7 +3430,10 @@ const resolveReviewedBackupEnvelope = (summary: ImportReviewSummary): BackupEnve
     const exerciseId = backupRowString(row, 'id');
     const resolvedExerciseId = exerciseIdResolution.get(exerciseId);
     return !resolvedExerciseId || resolvedExerciseId === exerciseId;
-  }).map((row) => editedRowsByOriginalId.get(backupRowString(row, 'id')) ?? row);
+  }).map((row) => {
+    const exerciseId = backupRowString(row, 'id');
+    return editedRowsByOriginalId.get(exerciseId) ?? replacementRowsById.get(exerciseId) ?? row;
+  });
   const existingFinalExerciseIds = new Set(finalExerciseRows.map((row) => backupRowString(row, 'id')));
   replacementRowsById.forEach((row, exerciseId) => {
     if (!existingFinalExerciseIds.has(exerciseId)) {
@@ -3459,11 +3473,34 @@ const applyBackupRestoreEnvelope = (envelope: BackupEnvelopeV1, fileName: string
     });
 
     syncExerciseCatalogWithinTransaction(getDeviceId());
+    writeAuditLog('backup_restore', fileName, 'restored', {
+      version: sanitizedEnvelope.version,
+      exportedAt: sanitizedEnvelope.exportedAt,
+    });
   });
 
-  refreshAnalyticsCaches();
-  if (readAutoBackupStatus().enabled) {
-    writeAutoBackupSnapshotSync();
+  try {
+    refreshAnalyticsCaches();
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'dataTransfer.refreshAnalyticsAfterRestore',
+      code: 'analytics_refresh_after_restore_failed',
+      error,
+    });
+  }
+  publishLocalDataReplacement({ source: 'backup_restore' });
+  try {
+    if (readAutoBackupStatus().enabled) {
+      writeAutoBackupSnapshotSync();
+    }
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'dataTransfer.refreshAutoBackupAfterRestore',
+      code: 'auto_backup_refresh_after_restore_failed',
+      error,
+    });
   }
 
   const result: ImportJobResult = {
@@ -3474,11 +3511,6 @@ const applyBackupRestoreEnvelope = (envelope: BackupEnvelopeV1, fileName: string
     skippedCount: 0,
     errors: [],
   };
-
-  writeAuditLog('backup_restore', fileName, 'restored', {
-    version: sanitizedEnvelope.version,
-    exportedAt: sanitizedEnvelope.exportedAt,
-  });
 
   return result;
 };
@@ -3517,7 +3549,17 @@ const resetLocalAppDataInternal = async () => {
   deleteAutoBackupPayload();
   await clearAllWorkoutMediaFiles();
   resetSeededDatabase();
-  refreshAnalyticsCaches();
+  try {
+    refreshAnalyticsCaches();
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'dataTransfer.refreshAnalyticsAfterReset',
+      code: 'analytics_refresh_after_reset_failed',
+      error,
+    });
+  }
+  publishLocalDataReplacement({ source: 'local_reset' });
   writeAuditLog('data_reset', 'local_only', 'reset_completed', {});
 };
 

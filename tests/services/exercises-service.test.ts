@@ -24,6 +24,7 @@ jest.mock('@/src/shared/diagnostics/service', () => ({
 import {
   deleteCustomExercise,
   getExerciseById,
+  getExercisesByIds,
   getExerciseHistory,
   getCustomExerciseUsage,
   listExercises,
@@ -63,6 +64,24 @@ describe('exercises service', () => {
       }),
       expect.any(Function),
       expect.any(Function),
+    );
+  });
+
+  it('loads a review batch in one query and ignores duplicate ids', () => {
+    (database.getAllSync as jest.Mock).mockReturnValue([
+      { id: 'exercise-1', name: 'Supino reto' },
+      { id: 'exercise-2', name: 'Remada baixa' },
+    ]);
+
+    expect(getExercisesByIds(['exercise-1', 'exercise-2', 'exercise-1'])).toEqual([
+      expect.objectContaining({ id: 'exercise-1' }),
+      expect.objectContaining({ id: 'exercise-2' }),
+    ]);
+    expect(database.getAllSync).toHaveBeenCalledTimes(1);
+    expect(database.getAllSync).toHaveBeenCalledWith(
+      expect.stringContaining('WHERE id IN (?, ?)'),
+      'exercise-1',
+      'exercise-2',
     );
   });
 

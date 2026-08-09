@@ -103,6 +103,33 @@ describe('diagnostics service', () => {
     expect(serialized).not.toContain('content://');
   });
 
+  it('keeps only controlled runtime restoration and workout clock states', () => {
+    recordDiagnosticEvent({
+      scope: 'app',
+      operation: 'app.runtimeRehydrated',
+      phase: 'success',
+      detail: {
+        source: 'backup_restore',
+        restTimerDisplayFormat: 'minutes_seconds',
+        workoutStatus: 'in_progress',
+        clockState: 'future',
+        clockDeltaBand: 'under_minute',
+        hadActiveRest: true,
+        startedAtMs: 1786297330000,
+      },
+    });
+
+    expect(getDiagnosticEvents()[0]?.detail).toEqual({
+      source: 'backup_restore',
+      restTimerDisplayFormat: 'minutes_seconds',
+      workoutStatus: 'in_progress',
+      clockState: 'future',
+      clockDeltaBand: 'under_minute',
+      hadActiveRest: true,
+    });
+    expect(JSON.stringify(getDiagnosticEvents())).not.toContain('1786297330000');
+  });
+
   it('records correlated synchronous and asynchronous operation outcomes and rethrows failures', async () => {
     const syncResult = runDiagnosticOperation(
       { scope: 'database', operation: 'workouts.replaceActive' },

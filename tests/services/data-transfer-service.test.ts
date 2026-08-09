@@ -66,8 +66,13 @@ jest.mock('@/src/modules/media/service', () => ({
 }));
 
 jest.mock('@/src/shared/diagnostics/service', () => ({
+  recordDiagnosticError: jest.fn(),
   runDiagnosticAsyncOperation: jest.fn((_input, callback) => callback()),
   runDiagnosticOperation: jest.fn((_input, callback) => callback()),
+}));
+
+jest.mock('@/src/shared/runtime/local-data-replacement', () => ({
+  publishLocalDataReplacement: jest.fn(),
 }));
 
 const mockLegacyContentByUri = new Map<string, string>();
@@ -137,7 +142,11 @@ import { clearAllWorkoutMediaFiles } from '@/src/modules/media/service';
 import { refreshAnalyticsCaches } from '@/src/modules/progress/service';
 import { rebuildCompletedWorkoutDerivedData } from '@/src/modules/workouts/service';
 import { toCsv } from '@/src/shared/utils/csv';
-import { runDiagnosticAsyncOperation } from '@/src/shared/diagnostics/service';
+import {
+  recordDiagnosticError,
+  runDiagnosticAsyncOperation,
+} from '@/src/shared/diagnostics/service';
+import { publishLocalDataReplacement } from '@/src/shared/runtime/local-data-replacement';
 
 let mockExistingSuccessfulImport: { id: string } | null = null;
 let mockLastImportJob: {
@@ -2301,6 +2310,7 @@ describe('data transfer service', () => {
     expect(insertRow).not.toHaveBeenCalledWith('analytics_daily', expect.anything());
     expect(syncExerciseCatalogWithinTransaction).toHaveBeenCalledWith('device-1');
     expect(refreshAnalyticsCaches).toHaveBeenCalled();
+    expect(publishLocalDataReplacement).toHaveBeenCalledWith({ source: 'backup_restore' });
   });
 
   it('keeps backup restoration and current catalog synchronization in one rollback boundary', () => {
@@ -2324,6 +2334,69 @@ describe('data transfer service', () => {
       expect.any(Function),
     );
     expect(refreshAnalyticsCaches).not.toHaveBeenCalled();
+    expect(publishLocalDataReplacement).not.toHaveBeenCalled();
+  });
+
+  it('keeps a committed restore successful when the optional auto-backup refresh fails', () => {
+    (getUserPreferences as jest.Mock).mockReturnValue({
+      id: 'prefs-1',
+      auto_backup_enabled: 1,
+      auto_backup_last_exported_at: null,
+    });
+    const storageFailure = new Error('storage unavailable');
+    const writeSpy = jest.spyOn(File.prototype, 'write').mockImplementationOnce(() => {
+      throw storageFailure;
+    });
+    const backup = {
+      version: 1 as const,
+      exportedAt: '2026-08-09T10:00:00.000Z',
+      deviceId: 'device-1',
+      tables: {
+        users: [{ id: 'user-from-backup' }],
+      },
+    };
+
+    let result;
+    try {
+      result = restoreBackupTextForTests(JSON.stringify(backup), 'frog-backup-v1.json');
+    } finally {
+      writeSpy.mockRestore();
+    }
+
+    expect(result).toEqual(expect.objectContaining({ status: 'success' }));
+    expect(publishLocalDataReplacement).toHaveBeenCalledWith({ source: 'backup_restore' });
+    expect(recordDiagnosticError).toHaveBeenCalledWith({
+      scope: 'service',
+      operation: 'dataTransfer.refreshAutoBackupAfterRestore',
+      code: 'auto_backup_refresh_after_restore_failed',
+      error: storageFailure,
+    });
+  });
+
+  it('keeps a committed restore successful when the in-memory analytics refresh fails', () => {
+    const refreshFailure = new Error('cache unavailable');
+    (refreshAnalyticsCaches as jest.Mock).mockImplementationOnce(() => {
+      throw refreshFailure;
+    });
+    const backup = {
+      version: 1 as const,
+      exportedAt: '2026-08-09T10:00:00.000Z',
+      deviceId: 'device-1',
+      tables: {
+        users: [{ id: 'user-from-backup' }],
+      },
+    };
+
+    expect(restoreBackupTextForTests(JSON.stringify(backup), 'frog-backup-v1.json')).toEqual(
+      expect.objectContaining({ status: 'success' }),
+    );
+    expect(publishLocalDataReplacement).toHaveBeenCalledWith({ source: 'backup_restore' });
+    expect(recordDiagnosticError).toHaveBeenCalledWith({
+      scope: 'service',
+      operation: 'dataTransfer.refreshAnalyticsAfterRestore',
+      code: 'analytics_refresh_after_restore_failed',
+      error: refreshFailure,
+    });
   });
 
   it('stages external backup JSON files with exercises for review before replacing local data', async () => {
@@ -2471,6 +2544,12 @@ describe('data transfer service', () => {
         resolvedExerciseId: 'exercise-existing-supino',
       }),
     ]);
+    expect(summary.placeholderExerciseIds).toEqual([]);
+    expect(
+      (database.runSync as jest.Mock).mock.calls.some(([sql]) =>
+        String(sql).includes('INSERT INTO exercises'),
+      ),
+    ).toBe(false);
 
     saveImportReview(result.reviewJobId!, { allowUnresolved: false });
 
@@ -2496,6 +2575,88 @@ describe('data transfer service', () => {
     expect(insertRow).toHaveBeenCalledWith(
       'pr_records',
       expect.objectContaining({ id: 'pr-from-backup', exercise_id: 'exercise-existing-supino' }),
+    );
+  });
+
+  it('uses the current official standard row when backup and local exercise ids already match', async () => {
+    const externalFile = new File('file:///mock-documents/external-backup-same-standard-id.json');
+    const backupExercise = createExerciseRow({
+      id: 'exercise-existing-supino',
+      slug: 'supino-reto',
+      name: 'Supino antigo do backup',
+      muscle_group: 'back',
+      instructions: 'Texto antigo da base.',
+      is_custom: 0,
+    });
+    externalFile.create();
+    externalFile.write(
+      JSON.stringify({
+        version: 1,
+        exportedAt: '2026-03-27T10:00:00.000Z',
+        deviceId: 'device-1',
+        tables: {
+          exercises: [backupExercise],
+          workouts: [{ id: 'workout-from-backup', title: 'Treino antigo' }],
+          workout_exercises: [
+            {
+              id: 'we-from-backup',
+              workout_id: 'workout-from-backup',
+              exercise_id: 'exercise-existing-supino',
+            },
+          ],
+        },
+      }),
+    );
+    let currentSummary: Record<string, unknown> | null = null;
+    (database.getAllSync as jest.Mock).mockImplementation((sql: string) =>
+      sql.includes('FROM exercises') ? [createExerciseRow()] : [],
+    );
+    (database.getFirstSync as jest.Mock).mockImplementation((sql: string, value?: string) => {
+      if (sql.includes('FROM import_jobs') && sql.includes('id = ?')) {
+        return {
+          id: value,
+          source_type: 'frog_backup_json',
+          file_name: 'frog-backup-v1.json',
+          status: 'pending_review',
+          summary_json: JSON.stringify(currentSummary),
+        };
+      }
+      if (sql.includes('FROM import_jobs') && sql.includes('checksum')) {
+        return null;
+      }
+      if (sql.includes('WHERE slug = ?') && sql.includes('is_custom = 0') && value === 'supino-reto') {
+        return createExerciseRow();
+      }
+      if (sql.includes('SELECT * FROM exercises WHERE id = ?') && value === 'exercise-existing-supino') {
+        return createExerciseRow();
+      }
+      if (sql.includes('SELECT id FROM exercises WHERE id = ? LIMIT 1')) {
+        return { id: value };
+      }
+      return null;
+    });
+    (database.runSync as jest.Mock).mockImplementation((sql: string, ...params: unknown[]) => {
+      if (String(sql).includes('INSERT INTO import_jobs')) {
+        currentSummary = JSON.parse(params[7] as string);
+      }
+    });
+
+    const result = await importExternalDataFile({ uri: externalFile.uri, fileName: 'frog-backup-v1.json' });
+    saveImportReview(result.reviewJobId!, { allowUnresolved: false });
+
+    expect(insertRow).toHaveBeenCalledWith(
+      'exercises',
+      expect.objectContaining({
+        id: 'exercise-existing-supino',
+        slug: 'supino-reto',
+        name: 'Supino reto',
+        muscle_group: 'chest',
+        instructions: 'Mantenha escápulas firmes.',
+      }),
+    );
+    expect(insertRow).not.toHaveBeenCalledWith(
+      'exercises',
+      expect.objectContaining({ name: 'Supino antigo do backup' }),
     );
   });
 
@@ -3885,6 +4046,23 @@ describe('data transfer service', () => {
         return null;
       }
       return null;
+    });
+    (database.getAllSync as jest.Mock).mockImplementation((sql: string, ...exerciseIds: string[]) => {
+      if (!sql.includes('SELECT * FROM exercises WHERE id IN')) {
+        return [];
+      }
+
+      return exerciseIds.map((exerciseId) =>
+        createExerciseRow({
+          id: exerciseId,
+          slug: exerciseId === 'exercise-placeholder-1' ? 'puxada-neutra' : 'remada-baixa',
+          name: exerciseId === 'exercise-placeholder-1' ? 'Puxada neutra' : 'Remada baixa',
+          muscle_group: exerciseId === 'exercise-placeholder-1' ? 'full_body' : 'back',
+          equipment: 'other',
+          is_custom: exerciseId === 'exercise-placeholder-1' ? 1 : 0,
+          instructions: '',
+        }),
+      );
     });
     (database.runSync as jest.Mock).mockImplementation((sql: string, ...params: unknown[]) => {
       if (String(sql).includes('UPDATE import_jobs')) {
@@ -5456,5 +5634,24 @@ describe('data transfer service', () => {
     expect(clearAllWorkoutMediaFiles).toHaveBeenCalledTimes(1);
     expect(resetSeededDatabase).toHaveBeenCalledTimes(1);
     expect(refreshAnalyticsCaches).toHaveBeenCalledTimes(1);
+    expect(publishLocalDataReplacement).toHaveBeenCalledWith({ source: 'local_reset' });
+  });
+
+  it('rehydrates runtime after a committed local reset even when cache refresh fails', async () => {
+    const cacheFailure = new Error('cache unavailable');
+    (refreshAnalyticsCaches as jest.Mock).mockImplementationOnce(() => {
+      throw cacheFailure;
+    });
+
+    await expect(resetLocalAppData()).resolves.toBeUndefined();
+
+    expect(resetSeededDatabase).toHaveBeenCalledTimes(1);
+    expect(publishLocalDataReplacement).toHaveBeenCalledWith({ source: 'local_reset' });
+    expect(recordDiagnosticError).toHaveBeenCalledWith({
+      scope: 'service',
+      operation: 'dataTransfer.refreshAnalyticsAfterReset',
+      code: 'analytics_refresh_after_reset_failed',
+      error: cacheFailure,
+    });
   });
 });

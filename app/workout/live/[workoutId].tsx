@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -55,6 +55,11 @@ import {
   parseCardioDurationInput,
 } from '@/src/modules/workouts/session-meta';
 import { SeriesNumberInput } from '@/src/modules/workouts/series-number-input';
+import {
+  LiveWorkoutAutosaveController,
+  type LiveWorkoutMutation,
+  type LiveWorkoutSetField,
+} from '@/src/modules/workouts/live-workout-autosave';
 import { formatRestTimerCountdown } from '@/src/modules/workouts/rest-timer-display';
 import { useAppBootstrap } from '@/src/shared/config/app-bootstrap';
 import { getEquipmentLabel, getMuscleGroupLabel, getWorkoutTitleLabel } from '@/src/shared/copy/labels';
@@ -256,6 +261,7 @@ export default function LiveWorkoutScreen() {
 
 function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string; focusSetId?: string }) {
   const dialog = useAppDialog();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { restTimerDisplayFormat } = useAppBootstrap();
   const { height: viewportHeight } = useWindowDimensions();
@@ -268,13 +274,29 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
   const [exercisePickerMode, setExercisePickerMode] = useState<ExercisePickerMode>(null);
   const [exerciseSearch, setExerciseSearch] = useState('');
   const [isAppActive, setIsAppActive] = useState(() => isVisibleAppState(AppState.currentState));
+  const [hasAutosaveError, setHasAutosaveError] = useState(false);
   const keyboardHeight = useKeyboardHeight(true);
   const exerciseListRef = useRef<GestureFlatList<ExerciseRow> | null>(null);
   const setInputsRef = useRef(setInputs);
   const exerciseNoteInputsRef = useRef(exerciseNoteInputs);
   const workoutNoteInputRef = useRef(workoutNoteInput);
   const cardioInputsRef = useRef(cardioInputs);
-  const flushLiveInputsRef = useRef<(targetSetId?: string) => void>(() => undefined);
+  const flushLiveInputsRef = useRef<() => boolean>(() => true);
+  const autosaveControllerRef = useRef<LiveWorkoutAutosaveController | null>(null);
+  if (!autosaveControllerRef.current) {
+    autosaveControllerRef.current = new LiveWorkoutAutosaveController((mutation: LiveWorkoutMutation) => {
+      switch (mutation.kind) {
+        case 'set-fields':
+          updateSetEntryFields({ setId: mutation.setId, values: mutation.values });
+          return;
+        case 'exercise-note':
+          updateWorkoutExerciseNote(mutation.workoutExerciseId, mutation.note);
+          return;
+        case 'workout-note':
+          updateWorkoutNote(mutation.workoutId, mutation.note);
+      }
+    });
+  }
   const restScheduleGenerationRef = useRef(0);
   const staleRestScheduleDispositionsRef = useRef(new Map<number, RestScheduleDisposition>());
   const [, setTick] = useState(Date.now());
@@ -523,8 +545,42 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
     focusSetInExerciseList(targetSetId);
   };
 
+  const updateAutosaveErrorState = useCallback(() => {
+    const hasPendingChanges = autosaveControllerRef.current?.hasPendingChanges() ?? false;
+    setHasAutosaveError(hasPendingChanges);
+    return !hasPendingChanges;
+  }, []);
+
+  const persistLiveMutation = useCallback(
+    (mutation: LiveWorkoutMutation) => {
+      autosaveControllerRef.current?.persist(mutation);
+      return updateAutosaveErrorState();
+    },
+    [updateAutosaveErrorState],
+  );
+
+  const clearProvisionalPrForCompletedSet = useCallback(
+    (setId: string) => {
+      const isCompleted = model?.exercises.some((exercise) =>
+        exercise.sets.some((set) => set.id === setId && set.isCompleted),
+      );
+      if (isCompleted) {
+        pushPrMessage(null);
+      }
+    },
+    [model, pushPrMessage],
+  );
+
+  const flushLiveInputs = useCallback(() => {
+    autosaveControllerRef.current?.retryPendingChanges();
+    return updateAutosaveErrorState();
+  }, [updateAutosaveErrorState]);
+  flushLiveInputsRef.current = flushLiveInputs;
+
   const handleGoBack = () => {
-    flushLiveInputs();
+    if (!flushLiveInputs()) {
+      return;
+    }
 
     if (router.canGoBack()) {
       router.back();
@@ -563,7 +619,9 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
       return;
     }
 
-    flushLiveInputs();
+    if (!flushLiveInputs()) {
+      return;
+    }
     await clearRestForSetIfNeeded(setId);
     removeSetFromWorkoutExercise(setId);
     pushPrMessage(null);
@@ -582,23 +640,13 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
       return;
     }
 
-    flushLiveInputs();
+    if (!flushLiveInputs()) {
+      return;
+    }
     await clearRestForExerciseIfNeeded(exercise.sets.map((set) => set.id));
     removeWorkoutExercise(exercise.workoutExercise.id);
     pushPrMessage(null);
     reload();
-  };
-
-  const persistSetInputDraft = (setId: string, draft: SetInputDraft | undefined) => {
-    const nextDraft = draft ?? { weightInput: '', repsInput: '' };
-
-    updateSetEntryFields({
-      setId,
-      values: {
-        weight_kg: parseOptionalDecimalInput(nextDraft.weightInput),
-        reps: parseOptionalIntegerInput(nextDraft.repsInput),
-      },
-    });
   };
 
   const updateSetInput = (setId: string, field: keyof SetInputDraft, value: string) => {
@@ -613,10 +661,14 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
 
     setInputsRef.current = nextState;
     setSetInputs(nextState);
-    updateSetEntry({
+    clearProvisionalPrForCompletedSet(setId);
+    persistLiveMutation({
+      kind: 'set-fields',
       setId,
-      field: field === 'weightInput' ? 'weight_kg' : 'reps',
-      value: field === 'weightInput' ? parseOptionalDecimalInput(value) : parseOptionalIntegerInput(value),
+      values: {
+        [field === 'weightInput' ? 'weight_kg' : 'reps']:
+          field === 'weightInput' ? parseOptionalDecimalInput(value) : parseOptionalIntegerInput(value),
+      },
     });
   };
 
@@ -628,18 +680,19 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
 
     exerciseNoteInputsRef.current = nextState;
     setExerciseNoteInputs(nextState);
-    updateWorkoutExerciseNote(workoutExerciseId, value);
+    persistLiveMutation({ kind: 'exercise-note', workoutExerciseId, note: value });
   };
 
   const updateWorkoutNoteInput = (value: string) => {
     workoutNoteInputRef.current = value;
     setWorkoutNoteInput(value);
-    updateWorkoutNote(workoutId, value);
+    persistLiveMutation({ kind: 'workout-note', workoutId, note: value });
   };
 
   const persistCardioDraft = (
     setId: string,
     draft: CardioInputDraft | undefined,
+    changedField: keyof CardioInputDraft,
     options: { normalizeDistanceInput?: boolean } = {},
   ) => {
     const nextDraft = draft ?? createEmptyCardioInputDraft();
@@ -667,15 +720,20 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
       setCardioInputs(nextState);
     }
 
-    updateSetEntryFields({
-      setId,
-      values: {
-        duration_seconds: parsedDuration,
-        speed: parsedSpeedValue && Number.isFinite(parsedSpeed) ? parsedSpeed : null,
-        distance_meters: parsedDistance != null && Number.isFinite(parsedDistance) ? parsedDistance : null,
-        elevation: parsedElevationValue && Number.isFinite(parsedElevation) ? parsedElevation : null,
-      },
-    });
+    const fieldValues: Record<keyof CardioInputDraft, [LiveWorkoutSetField, number | null]> = {
+      durationInput: ['duration_seconds', parsedDuration],
+      speedInput: ['speed', parsedSpeedValue && Number.isFinite(parsedSpeed) ? parsedSpeed : null],
+      distanceInput: [
+        'distance_meters',
+        parsedDistance != null && Number.isFinite(parsedDistance) ? parsedDistance : null,
+      ],
+      elevationInput: [
+        'elevation',
+        parsedElevationValue && Number.isFinite(parsedElevation) ? parsedElevation : null,
+      ],
+    };
+    const [field, value] = fieldValues[changedField];
+    persistLiveMutation({ kind: 'set-fields', setId, values: { [field]: value } });
   };
 
   const updateCardioInput = (setId: string, field: keyof CardioInputDraft, value: string) => {
@@ -690,36 +748,9 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
 
     cardioInputsRef.current = nextState;
     setCardioInputs(nextState);
-    persistCardioDraft(setId, nextDraft);
+    clearProvisionalPrForCompletedSet(setId);
+    persistCardioDraft(setId, nextDraft, field);
   };
-
-  const flushLiveInputs = (targetSetId?: string) => {
-    if (!model) {
-      return;
-    }
-
-    if (targetSetId) {
-      if (setInputsRef.current[targetSetId]) {
-        persistSetInputDraft(targetSetId, setInputsRef.current[targetSetId]);
-      }
-      if (cardioInputsRef.current[targetSetId]) {
-        persistCardioDraft(targetSetId, cardioInputsRef.current[targetSetId]);
-      }
-      return;
-    }
-
-    Object.entries(setInputsRef.current).forEach(([setId, draft]) => {
-      persistSetInputDraft(setId, draft);
-    });
-    Object.entries(cardioInputsRef.current).forEach(([setId, draft]) => {
-      persistCardioDraft(setId, draft);
-    });
-    Object.entries(exerciseNoteInputsRef.current).forEach(([workoutExerciseId, note]) => {
-      updateWorkoutExerciseNote(workoutExerciseId, note);
-    });
-    updateWorkoutNote(workoutId, workoutNoteInputRef.current);
-  };
-  flushLiveInputsRef.current = flushLiveInputs;
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
@@ -737,10 +768,27 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
     };
   }, [markCurrentExpiredRest]);
 
+  useEffect(
+    () =>
+      navigation.addListener('beforeRemove', (event) => {
+        if (!(autosaveControllerRef.current?.hasPendingChanges() ?? false)) {
+          return;
+        }
+
+        event.preventDefault();
+        if (flushLiveInputs()) {
+          navigation.dispatch(event.data.action);
+        }
+      }),
+    [flushLiveInputs, navigation],
+  );
+
   const handleToggleSetCompletion = (setId: string, isCompleted: boolean) => {
     recordDiagnosticAction('workout-live', isCompleted ? 'undo-set' : 'complete-set');
     cancelMeasuredFocusReveal();
-    flushLiveInputs(setId);
+    if (!flushLiveInputs()) {
+      return;
+    }
 
     if (isCompleted) {
       clearRestForSetIfNeeded(setId)
@@ -792,10 +840,20 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
 
   const handleFinishWorkout = async () => {
     recordDiagnosticAction('workout-live', 'finish-workout');
-    flushLiveInputs();
+    if (!flushLiveInputs()) {
+      return;
+    }
+    try {
+      finishWorkout(workoutId);
+    } catch {
+      await dialog.alert({
+        title: 'Não foi possível finalizar',
+        message: 'O treino continua em andamento e suas alterações foram preservadas. Tente novamente.',
+      });
+      return;
+    }
     await cancelAndClearRest();
     pushPrMessage(null);
-    finishWorkout(workoutId);
     router.replace(routes.workout.finish(workoutId));
   };
 
@@ -810,7 +868,9 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
   };
 
   const selectExercise = (exerciseId: string) => {
-    flushLiveInputs();
+    if (!flushLiveInputs()) {
+      return;
+    }
 
     if (exercisePickerMode?.kind === 'replace') {
       replaceWorkoutExerciseExercise(exercisePickerMode.workoutExerciseId, exerciseId);
@@ -859,7 +919,9 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
             accessibilityRole="button"
             accessibilityLabel={`Trocar exercício ${item.exercise.name}`}
             onPress={() => {
-              flushLiveInputs();
+              if (!flushLiveInputs()) {
+                return;
+              }
               setExercisePickerMode({
                 kind: 'replace',
                 workoutExerciseId: item.workoutExercise.id,
@@ -912,7 +974,9 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
               accessibilityRole="button"
               accessibilityLabel={`Adicionar série ao exercício ${item.exercise.name}`}
               onPress={() => {
-                flushLiveInputs();
+                if (!flushLiveInputs()) {
+                  return;
+                }
                 addSetToWorkoutExercise(item.workoutExercise.id);
                 reload();
               }}
@@ -1058,7 +1122,9 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
                       accessibilityRole="button"
                       accessibilityLabel={`Alterar tipo da série ${set.seriesLabel}`}
                       onPress={() => {
-                        flushLiveInputs(set.id);
+                        if (!flushLiveInputs()) {
+                          return;
+                        }
                         const nextType = liveSetTypeCycle[(liveSetTypeCycle.indexOf(set.supportedType) + 1) % liveSetTypeCycle.length];
                         updateSetEntry({ setId: set.id, field: 'type', value: nextType });
                         reload();
@@ -1077,7 +1143,10 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
                       accessibilityLabel={`Aplicar anterior na série ${set.seriesLabel}`}
                       disabled={!set.previousMatch}
                       onPress={() => {
-                        flushLiveInputs(set.id);
+                        if (!flushLiveInputs()) {
+                          return;
+                        }
+                        clearProvisionalPrForCompletedSet(set.id);
                         applyPreviousValuesToSet(set.id);
                         reload();
                       }}
@@ -1161,7 +1230,9 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
             onDragEnd={({ data }) => {
-              flushLiveInputs();
+              if (!flushLiveInputs()) {
+                return;
+              }
               reorderWorkoutExercises(
                 workoutId,
                 data.map((entry) => entry.workoutExercise.id),
@@ -1179,7 +1250,9 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
                 subtitle="Monte o treino com exercícios em sequência e registre cada série na tabela."
                 actionLabel="Adicionar exercício"
                 onAction={() => {
-                  flushLiveInputs();
+                  if (!flushLiveInputs()) {
+                    return;
+                  }
                   setExercisePickerMode({ kind: 'add' });
                 }}
                 testID="empty-workout-live-exercises"
@@ -1188,10 +1261,28 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
             }
             ListFooterComponent={
               <View style={styles.footerContent}>
+                {hasAutosaveError ? (
+                  <Card style={styles.autosaveErrorCard} testID="card-workout-live-save-error">
+                    <View style={styles.autosaveErrorCopy}>
+                      <Text style={styles.autosaveErrorTitle}>Alterações não salvas</Text>
+                      <Text style={styles.autosaveErrorMessage}>
+                        Seus dados continuam nesta tela. Tente salvar novamente antes de sair ou alterar o treino.
+                      </Text>
+                    </View>
+                    <SecondaryButton
+                      label="Tentar novamente"
+                      onPress={flushLiveInputs}
+                      testID="btn-workout-live-retry-save"
+                    />
+                  </Card>
+                ) : null}
+
                 <SecondaryButton
                   label="Adicionar exercício"
                   onPress={() => {
-                    flushLiveInputs();
+                    if (!flushLiveInputs()) {
+                      return;
+                    }
                     setExercisePickerMode({ kind: 'add' });
                   }}
                   testID="btn-workout-live-open-picker"
@@ -1304,7 +1395,9 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
             <View style={styles.modalActions}>
               <SecondaryButton label="Novo exercício" onPress={() => {
                 const initialName = exerciseSearch.trim();
-                flushLiveInputs();
+                if (!flushLiveInputs()) {
+                  return;
+                }
                 closeExercisePicker();
                 router.push(
                   routes.exercises.custom({
@@ -1621,6 +1714,24 @@ const styles = StyleSheet.create({
   },
   footerContent: {
     gap: spacing.md,
+  },
+  autosaveErrorCard: {
+    borderColor: colors.danger,
+    backgroundColor: colors.surfaceElevated,
+    gap: spacing.md,
+  },
+  autosaveErrorCopy: {
+    gap: spacing.xs,
+  },
+  autosaveErrorTitle: {
+    fontFamily: typography.bodyStrong,
+    fontSize: 15,
+    color: colors.danger,
+  },
+  autosaveErrorMessage: {
+    fontFamily: typography.body,
+    fontSize: 13,
+    color: colors.textMuted,
   },
   bottomRow: {
     flexDirection: 'row',

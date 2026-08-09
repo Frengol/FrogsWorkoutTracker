@@ -6,6 +6,7 @@ jest.mock('@/src/modules/identity/service', () => ({
 }));
 
 jest.mock('@/src/modules/notifications/service', () => ({
+  cancelScheduledNotification: jest.fn(async () => undefined),
   initializeLocalNotifications: jest.fn(async () => undefined),
   registerNotificationResponseListener: jest.fn(() => jest.fn()),
   syncWorkoutReminderNotifications: jest.fn(async () => 0),
@@ -29,6 +30,7 @@ import { AppState, AppStateStatus, Text, Pressable } from 'react-native';
 import { bootstrapIdentity, getIdentitySnapshot } from '@/src/modules/identity/service';
 import { syncAutoBackupSnapshotIfEnabled } from '@/src/modules/data-transfer/service';
 import {
+  cancelScheduledNotification,
   initializeLocalNotifications,
   registerNotificationResponseListener,
   syncWorkoutReminderNotifications,
@@ -38,7 +40,9 @@ import {
   recordDiagnosticError,
   recordDiagnosticEvent,
 } from '@/src/shared/diagnostics/service';
-import { fireEvent, renderScreen, waitFor } from '@/tests/utils/render';
+import { publishLocalDataReplacement } from '@/src/shared/runtime/local-data-replacement';
+import { useWorkoutUiStore } from '@/src/store/use-workout-ui-store';
+import { act, fireEvent, renderScreen, waitFor } from '@/tests/utils/render';
 
 const Consumer = () => {
   const bootstrap = useAppBootstrap();
@@ -85,6 +89,10 @@ describe('AppBootstrapProvider', () => {
       enabled: true,
       lastUpdatedAt: '2026-03-27T10:00:00.000Z',
       fileSizeBytes: 42,
+    });
+    act(() => {
+      useWorkoutUiStore.getState().clearRest();
+      useWorkoutUiStore.getState().pushPrMessage(null);
     });
   });
 
@@ -199,5 +207,44 @@ describe('AppBootstrapProvider', () => {
     await waitFor(() => expect(screen.getByTestId('bootstrap-name').props.children).toBe('Bruno'));
     expect(screen.getByTestId('bootstrap-onboarding').props.children).toBe('false');
     expect(screen.getByTestId('bootstrap-rest-format').props.children).toBe('seconds');
+  });
+
+  it('rehydrates preferences and clears stale workout runtime state after replacing local data', async () => {
+    const screen = renderScreen(
+      <AppBootstrapProvider>
+        <Consumer />
+      </AppBootstrapProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId('bootstrap-rest-format').props.children).toBe('minutes_seconds'));
+    (getIdentitySnapshot as jest.Mock).mockReturnValue({
+      user: {
+        displayName: 'Backup restaurado',
+        onboardingCompleted: true,
+      },
+      preferences: {
+        restTimerDisplayFormat: 'seconds',
+      },
+    });
+    act(() => {
+      useWorkoutUiStore.getState().startRest(90, 'old-notification', 'old-set', 'old-workout');
+      useWorkoutUiStore.getState().pushPrMessage('Recorde antigo');
+      publishLocalDataReplacement({ source: 'backup_restore' });
+    });
+
+    await waitFor(() => expect(screen.getByTestId('bootstrap-rest-format').props.children).toBe('seconds'));
+    expect(screen.getByTestId('bootstrap-name').props.children).toBe('Backup restaurado');
+    expect(cancelScheduledNotification).toHaveBeenCalledWith('old-notification');
+    expect(useWorkoutUiStore.getState().restEndsAt).toBeNull();
+    expect(useWorkoutUiStore.getState().latestPrMessage).toBeNull();
+    expect(recordDiagnosticEvent).toHaveBeenCalledWith({
+      scope: 'app',
+      operation: 'app.runtimeRehydrated',
+      phase: 'success',
+      detail: {
+        source: 'backup_restore',
+        restTimerDisplayFormat: 'seconds',
+        hadActiveRest: true,
+      },
+    });
   });
 });

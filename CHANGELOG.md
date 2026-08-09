@@ -4,6 +4,8 @@
 
 - Catálogo padrão ampliado para 302 exercícios, com nomes e aliases revisados, nova Remada serrote articulada e importação segura de padrões por slug canônico; personalizados e identidades desconhecidas continuam sob revisão manual.
 - APK de diagnóstico agora exporta logs técnicos cronológicos de navegação, serviços, SQLite e erros, sem conteúdo pessoal, valores digitados ou dados de layout.
+- Treino ao vivo agora protege cada alteração com autosave recuperável, preserva correções feitas em séries já concluídas e recalcula os recordes a partir dos valores finais em uma transação atômica.
+- Restaurações aplicam preferências imediatamente, mantêm catálogo e referências sob rollback e carregam a revisão de exercícios em lote, com menos consultas e sem placeholders para padrões reconhecidos.
 
 ## v0.1.8-beta - Rotinas com tipos de série e descanso refinado
 

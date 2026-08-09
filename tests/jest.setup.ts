@@ -44,7 +44,10 @@ jest.mock('@react-navigation/native', () => {
       },
     },
     ThemeProvider: ({ children }: any) => React.createElement(React.Fragment, null, children),
-    useNavigation: jest.fn(),
+    useNavigation: jest.fn(() => ({
+      addListener: jest.fn(() => jest.fn()),
+      dispatch: jest.fn(),
+    })),
     useFocusEffect: (effect: () => void | (() => void)) => {
       React.useLayoutEffect(() => {
         const cleanup = effect();

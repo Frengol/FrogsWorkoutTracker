@@ -1,5 +1,5 @@
 import { usePathname, router } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, AppStateStatus, Platform } from 'react-native';
 
 import {
@@ -46,6 +46,7 @@ export function RestOverlayController() {
   const shouldUseAndroidOverlay = Platform.OS === 'android' && isRestOverlaySupported();
   const isLiveWorkoutRoute = isWorkoutLivePath(pathname);
   const isAppActive = appState === 'active';
+  const hasActiveRest = Boolean(restEndsAt);
   const shouldShowOverlay = Boolean(
     shouldUseAndroidOverlay &&
       restOverlayEnabled &&
@@ -55,6 +56,14 @@ export function RestOverlayController() {
       (!isLiveWorkoutRoute || !isAppActive) &&
       !dismissedCurrentRest,
   );
+  const appStateRef = useRef(appState);
+  const restWorkoutIdRef = useRef(restWorkoutId);
+  const shouldShowOverlayRef = useRef(shouldShowOverlay);
+  const isLiveWorkoutRouteRef = useRef(isLiveWorkoutRoute);
+  appStateRef.current = appState;
+  restWorkoutIdRef.current = restWorkoutId;
+  shouldShowOverlayRef.current = shouldShowOverlay;
+  isLiveWorkoutRouteRef.current = isLiveWorkoutRoute;
 
   useEffect(() => {
     if (!restEndsAt) {
@@ -84,7 +93,7 @@ export function RestOverlayController() {
       setAppState(nextState);
       if (nextState === 'active') {
         refreshPermission();
-        if (shouldShowOverlay || isLiveWorkoutRoute) {
+        if (shouldShowOverlayRef.current || isLiveWorkoutRouteRef.current) {
           markExpiredRestIfNeeded();
         } else {
           recoverExpiredRestIfNeeded().catch(() => undefined);
@@ -95,7 +104,7 @@ export function RestOverlayController() {
     return () => {
       appStateSubscription.remove();
     };
-  }, [isLiveWorkoutRoute, shouldShowOverlay, shouldUseAndroidOverlay]);
+  }, [shouldUseAndroidOverlay]);
 
   useEffect(() => {
     if (!shouldUseAndroidOverlay) {
@@ -108,11 +117,11 @@ export function RestOverlayController() {
       hideRestOverlay().catch(() => undefined);
     });
     const pressedSubscription = addOverlayPressedListener((event) => {
-      if (appState !== 'active') {
+      if (appStateRef.current !== 'active') {
         return;
       }
 
-      const targetWorkoutId = event?.workoutId ?? restWorkoutId;
+      const targetWorkoutId = event?.workoutId ?? restWorkoutIdRef.current;
       if (!targetWorkoutId) {
         return;
       }
@@ -131,17 +140,17 @@ export function RestOverlayController() {
       dismissedSubscription.remove();
       pressedSubscription.remove();
     };
-  }, [appState, dismissCurrentRestOverlay, restWorkoutId, shouldUseAndroidOverlay]);
+  }, [dismissCurrentRestOverlay, shouldUseAndroidOverlay]);
 
   useEffect(() => {
-    if (!shouldUseAndroidOverlay || !restEndsAt) {
+    if (!shouldUseAndroidOverlay || !hasActiveRest) {
       return;
     }
 
     startUserPresentListener().catch(() => undefined);
     const userPresentSubscription = addUserPresentListener(() => {
       recordDiagnosticAction('rest-overlay', 'user-present');
-      if (shouldShowOverlay) {
+      if (shouldShowOverlayRef.current) {
         markExpiredRestIfNeeded();
       } else {
         recoverExpiredRestIfNeeded().catch(() => undefined);
@@ -152,7 +161,7 @@ export function RestOverlayController() {
       userPresentSubscription.remove();
       stopUserPresentListener().catch(() => undefined);
     };
-  }, [restEndsAt, shouldShowOverlay, shouldUseAndroidOverlay]);
+  }, [hasActiveRest, shouldUseAndroidOverlay]);
 
   useEffect(() => {
     if (!shouldShowOverlay || !restFinishedAt || !isAppActive) {

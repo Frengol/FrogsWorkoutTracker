@@ -1,5 +1,8 @@
-import { database, createEntityBase, writeAuditLog } from '@/src/shared/db/database';
-import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
+import { database, createEntityBase, runInTransaction, writeAuditLog } from '@/src/shared/db/database';
+import {
+  recordDiagnosticError,
+  runDiagnosticOperation,
+} from '@/src/shared/diagnostics/service';
 import { diffInSeconds, formatDuration, nowIso } from '@/src/shared/utils/date';
 import { formatDistance, formatWeight } from '@/src/shared/utils/format';
 import {
@@ -27,6 +30,8 @@ import {
   normalizeSetTypeForRoutine,
 } from '@/src/modules/routines/set-types';
 import { buildLiveSetRows } from '@/src/modules/workouts/live-helpers';
+import { summarizeLiveWorkoutClock } from '@/src/modules/workouts/live-workout-clock';
+import type { LiveWorkoutSetField } from '@/src/modules/workouts/live-workout-autosave';
 import {
   applyWorkoutSessionMeta,
   getWorkoutSessionDateValue,
@@ -1200,7 +1205,7 @@ export const removeSetFromWorkoutExercise = (setId: string) =>
     (removed) => ({ removed }),
   );
 
-const liveSetEntryFields = [
+const liveSetEntryFields: readonly LiveWorkoutSetField[] = [
   'reps',
   'weight_kg',
   'duration_seconds',
@@ -1211,7 +1216,29 @@ const liveSetEntryFields = [
   'type',
 ] as const;
 
-type LiveSetEntryField = (typeof liveSetEntryFields)[number];
+type LiveSetEntryField = LiveWorkoutSetField;
+const recordMetricSetEntryFields = new Set<LiveSetEntryField>([
+  'reps',
+  'weight_kg',
+  'duration_seconds',
+  'distance_meters',
+]);
+
+const invalidateCompletedSetRecords = (setId: string) => {
+  database.runSync(
+    `
+      DELETE FROM pr_records
+      WHERE set_entry_id = ?
+        AND EXISTS (
+          SELECT 1
+          FROM set_entries
+          WHERE set_entries.id = ? AND set_entries.is_completed = 1
+        )
+    `,
+    setId,
+    setId,
+  );
+};
 
 const touchDraftSnapshotForSetEntry = (setId: string) => {
   database.runSync(
@@ -1266,24 +1293,33 @@ const updateSetEntryFieldsInternal = ({
   const updatedAt = nowIso();
   const assignments = entries.map(([field]) => `${field} = ?`).join(', ');
   const fieldValues = entries.map(([, value]) => value);
+  const changedPredicates = entries.map(([field]) => `${field} IS NOT ?`).join(' OR ');
+  let updated = false;
 
   database.execSync('BEGIN');
 
   try {
-    database.runSync(
-      `UPDATE set_entries SET ${assignments}, updated_at = ? WHERE id = ?`,
+    const result = database.runSync(
+      `UPDATE set_entries SET ${assignments}, updated_at = ? WHERE id = ? AND (${changedPredicates})`,
       ...fieldValues,
       updatedAt,
       setId,
+      ...fieldValues,
     );
-    touchDraftSnapshotForSetEntry(setId);
+    updated = (result?.changes ?? 1) > 0;
+    if (updated) {
+      if (entries.some(([field]) => recordMetricSetEntryFields.has(field))) {
+        invalidateCompletedSetRecords(setId);
+      }
+      touchDraftSnapshotForSetEntry(setId);
+    }
     database.execSync('COMMIT');
   } catch (error) {
     database.execSync('ROLLBACK');
     throw error;
   }
 
-  return true;
+  return updated;
 };
 
 export const updateSetEntryFields = ({
@@ -1383,23 +1419,31 @@ const applyPreviousValuesToSetInternal = (setId: string) => {
     return false;
   }
 
-  database.runSync(
-    `
-      UPDATE set_entries
-      SET reps = ?, weight_kg = ?, duration_seconds = ?, distance_meters = ?, speed = ?, elevation = ?, rpe = ?, updated_at = ?
-      WHERE id = ?
-    `,
-    previousValues.reps ?? null,
-    previousValues.weightKg ?? null,
-    previousValues.durationSeconds ?? null,
-    previousValues.distanceMeters ?? null,
-    previousValues.speed ?? null,
-    previousValues.elevation ?? null,
-    previousValues.rpe ?? null,
-    nowIso(),
-    setId,
-  );
-  upsertDraftSnapshot(workoutExercise.workout_id);
+  database.execSync('BEGIN');
+  try {
+    database.runSync(
+      `
+        UPDATE set_entries
+        SET reps = ?, weight_kg = ?, duration_seconds = ?, distance_meters = ?, speed = ?, elevation = ?, rpe = ?, updated_at = ?
+        WHERE id = ?
+      `,
+      previousValues.reps ?? null,
+      previousValues.weightKg ?? null,
+      previousValues.durationSeconds ?? null,
+      previousValues.distanceMeters ?? null,
+      previousValues.speed ?? null,
+      previousValues.elevation ?? null,
+      previousValues.rpe ?? null,
+      nowIso(),
+      setId,
+    );
+    invalidateCompletedSetRecords(setId);
+    upsertDraftSnapshot(workoutExercise.workout_id);
+    database.execSync('COMMIT');
+  } catch (error) {
+    database.execSync('ROLLBACK');
+    throw error;
+  }
   return true;
 };
 
@@ -1572,16 +1616,28 @@ export const undoCompleteSetEntry = (setId: string) =>
   );
 
 const updateWorkoutExerciseNoteInternal = (workoutExerciseId: string, note: string) => {
+  let updated = false;
   database.execSync('BEGIN');
 
   try {
-    database.runSync('UPDATE workout_exercises SET note = ?, updated_at = ? WHERE id = ?', note, nowIso(), workoutExerciseId);
-    touchDraftSnapshotForWorkoutExercise(workoutExerciseId);
+    const result = database.runSync(
+      'UPDATE workout_exercises SET note = ?, updated_at = ? WHERE id = ? AND note IS NOT ?',
+      note,
+      nowIso(),
+      workoutExerciseId,
+      note,
+    );
+    updated = (result?.changes ?? 1) > 0;
+    if (updated) {
+      touchDraftSnapshotForWorkoutExercise(workoutExerciseId);
+    }
     database.execSync('COMMIT');
   } catch (error) {
     database.execSync('ROLLBACK');
     throw error;
   }
+
+  return updated;
 };
 
 export const updateWorkoutExerciseNote = (workoutExerciseId: string, note: string) =>
@@ -1594,20 +1650,32 @@ export const updateWorkoutExerciseNote = (workoutExerciseId: string, note: strin
       detail: { hasContent: note.trim().length > 0 },
     },
     () => updateWorkoutExerciseNoteInternal(workoutExerciseId, note),
-    () => ({ updated: true }),
+    (updated) => ({ updated }),
   );
 
 const updateWorkoutNoteInternal = (workoutId: string, note: string) => {
+  let updated = false;
   database.execSync('BEGIN');
 
   try {
-    database.runSync('UPDATE workouts SET general_note = ?, updated_at = ? WHERE id = ?', note, nowIso(), workoutId);
-    touchDraftSnapshotForWorkout(workoutId);
+    const result = database.runSync(
+      'UPDATE workouts SET general_note = ?, updated_at = ? WHERE id = ? AND general_note IS NOT ?',
+      note,
+      nowIso(),
+      workoutId,
+      note,
+    );
+    updated = (result?.changes ?? 1) > 0;
+    if (updated) {
+      touchDraftSnapshotForWorkout(workoutId);
+    }
     database.execSync('COMMIT');
   } catch (error) {
     database.execSync('ROLLBACK');
     throw error;
   }
+
+  return updated;
 };
 
 export const updateWorkoutNote = (workoutId: string, note: string) =>
@@ -1620,7 +1688,7 @@ export const updateWorkoutNote = (workoutId: string, note: string) =>
       detail: { hasContent: note.trim().length > 0 },
     },
     () => updateWorkoutNoteInternal(workoutId, note),
-    () => ({ updated: true }),
+    (updated) => ({ updated }),
   );
 
 const listWorkoutPrsInternal = (workoutId: string) =>
@@ -1858,6 +1926,12 @@ export const getWorkoutLiveModel = (workoutId: string) =>
     (model) => ({
       exerciseCount: model?.exercises.length ?? 0,
       found: Boolean(model),
+      ...(model
+        ? {
+            workoutStatus: model.workout.status,
+            ...summarizeLiveWorkoutClock(model.workout.startedAt),
+          }
+        : {}),
     }),
   );
 
@@ -2266,19 +2340,22 @@ const rebuildExerciseHistorySnapshots = () => {
   });
 };
 
-const rebuildCompletedWorkoutDerivedDataInternal = () => {
-  database.execSync('BEGIN');
+const rebuildCompletedWorkoutDerivedDataRows = () => {
+  database.runSync('DELETE FROM pr_records');
+  database.runSync('DELETE FROM exercise_history_snapshots');
+  rebuildPrRecords();
+  rebuildExerciseHistorySnapshots();
+};
 
-  try {
-    database.runSync('DELETE FROM pr_records');
-    database.runSync('DELETE FROM exercise_history_snapshots');
-    rebuildPrRecords();
-    rebuildExerciseHistorySnapshots();
-    database.execSync('COMMIT');
-  } catch (error) {
-    database.execSync('ROLLBACK');
-    throw error;
-  }
+const rebuildCompletedWorkoutDerivedDataInternal = () => {
+  runInTransaction(
+    {
+      operation: 'workouts.rebuildDerivedData',
+      mode: 'immediate',
+      errorCode: 'rebuild_workout_derived_data_failed',
+    },
+    rebuildCompletedWorkoutDerivedDataRows,
+  );
 
   refreshAnalyticsCaches();
 };
@@ -2897,15 +2974,33 @@ export const saveCompletedWorkoutHistoryEdit = (workoutId: string, draft: Comple
   );
 
 const finishWorkoutInternal = (workoutId: string) => {
-  const previousStatus = recalculateWorkoutAggregates(workoutId, 'completed');
-  database.runSync('DELETE FROM workout_draft_snapshots WHERE workout_id = ?', workoutId);
-  if (previousStatus) {
-    rebuildCompletedWorkoutDerivedData();
-  } else {
-    updateSnapshots(workoutId);
+  runInTransaction(
+    {
+      operation: 'workouts.finish',
+      mode: 'immediate',
+      errorCode: 'finish_workout_failed',
+    },
+    () => {
+      const previousStatus = recalculateWorkoutAggregates(workoutId, 'completed');
+      database.runSync('DELETE FROM workout_draft_snapshots WHERE workout_id = ?', workoutId);
+      if (previousStatus) {
+        rebuildCompletedWorkoutDerivedDataRows();
+      } else {
+        updateSnapshots(workoutId);
+      }
+      writeAuditLog('workout', workoutId, 'finished', {});
+    },
+  );
+  try {
     refreshAnalyticsCaches();
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'workouts.refreshAnalyticsAfterFinish',
+      code: 'analytics_refresh_after_finish_failed',
+      error,
+    });
   }
-  writeAuditLog('workout', workoutId, 'finished', {});
 };
 
 export const finishWorkout = (workoutId: string) =>

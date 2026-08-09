@@ -58,8 +58,13 @@ import {
   sendRestTimerEndedNotification,
 } from '@/src/modules/notifications/service';
 import {
+  addOverlayDismissedListener,
+  addOverlayPressedListener,
+  addUserPresentListener,
   hideRestOverlay,
   showRestOverlay,
+  startUserPresentListener,
+  stopUserPresentListener,
   updateRestOverlay,
 } from '@/src/modules/rest-overlay/service';
 import { RestOverlayController } from '@/src/shared/config/rest-overlay-controller';
@@ -182,6 +187,33 @@ describe('RestOverlayController', () => {
       }),
     );
     expect(useWorkoutUiStore.getState().restEndsAt).toBe(originalEndsAt);
+  });
+
+  it('keeps native and lifecycle listeners stable while the active rest changes', async () => {
+    renderScreen(<RestOverlayController />);
+
+    expect(addOverlayDismissedListener).toHaveBeenCalledTimes(1);
+    expect(addOverlayPressedListener).toHaveBeenCalledTimes(1);
+    expect(AppState.addEventListener).toHaveBeenCalledTimes(1);
+    expect(addUserPresentListener).not.toHaveBeenCalled();
+
+    act(() => {
+      useWorkoutUiStore.getState().startRest(90, 'notif-stable', 'set-stable', 'workout-stable');
+    });
+    await waitFor(() => expect(addUserPresentListener).toHaveBeenCalledTimes(1));
+
+    mockRuntimeRestTimerDisplayFormat = 'minutes_seconds';
+    act(() => {
+      appStateListener?.('background');
+      appStateListener?.('active');
+    });
+
+    expect(addOverlayDismissedListener).toHaveBeenCalledTimes(1);
+    expect(addOverlayPressedListener).toHaveBeenCalledTimes(1);
+    expect(AppState.addEventListener).toHaveBeenCalledTimes(1);
+    expect(addUserPresentListener).toHaveBeenCalledTimes(1);
+    expect(startUserPresentListener).toHaveBeenCalledTimes(1);
+    expect(stopUserPresentListener).not.toHaveBeenCalled();
   });
 
   it('keeps the active rest intact when native overlay update and show fail', async () => {

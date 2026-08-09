@@ -58,6 +58,7 @@ jest.mock('@/src/modules/workouts/service', () => ({
 }));
 
 import { router, useLocalSearchParams } from 'expo-router';
+import { useNavigation } from '@react-navigation/native';
 import { AppState, AppStateStatus, Keyboard, StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 
 import LiveWorkoutScreen from '@/app/workout/live/[workoutId]';
@@ -185,9 +186,22 @@ const createLiveModelBase = () => ({
 describe('LiveWorkoutScreen phase 2', () => {
   let keyboardShowListener: ((event: { endCoordinates?: { height?: number } }) => void) | null = null;
   let keyboardHideListener: (() => void) | null = null;
+  let navigationAddListener: jest.Mock;
+  let navigationDispatch: jest.Mock;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    (updateSetEntry as jest.Mock).mockReset();
+    (updateSetEntryFields as jest.Mock).mockReset();
+    (updateWorkoutExerciseNote as jest.Mock).mockReset();
+    (updateWorkoutNote as jest.Mock).mockReset();
+    (finishWorkout as jest.Mock).mockReset();
+    navigationAddListener = jest.fn(() => jest.fn());
+    navigationDispatch = jest.fn();
+    (useNavigation as jest.Mock).mockReturnValue({
+      addListener: navigationAddListener,
+      dispatch: navigationDispatch,
+    });
     mockRuntimeRestTimerDisplayFormat = 'seconds';
     jest.spyOn(Keyboard, 'addListener').mockImplementation((eventName, listener) => {
       if (eventName === 'keyboardDidShow') {
@@ -552,7 +566,7 @@ describe('LiveWorkoutScreen phase 2', () => {
     expect(useWorkoutUiStore.getState().restSeconds).toBe(60);
   });
 
-  it('flushes pending strength, cardio and note drafts when the app goes to background', () => {
+  it('does not rewrite already persisted strength, cardio and note drafts in background', () => {
     let appStateListener: ((state: AppStateStatus) => void) | null = null;
     jest.spyOn(AppState, 'addEventListener').mockImplementation((type, listener) => {
       if (type === 'change') {
@@ -611,16 +625,59 @@ describe('LiveWorkoutScreen phase 2', () => {
       appStateListener?.('background');
     });
 
-    expect(updateSetEntryFields).toHaveBeenCalledWith({
+    expect(updateSetEntryFields).not.toHaveBeenCalled();
+    expect(updateWorkoutExerciseNote).not.toHaveBeenCalled();
+    expect(updateWorkoutNote).not.toHaveBeenCalled();
+  });
+
+  it('keeps failed values visible, blocks leaving and retries only pending changes', () => {
+    let shouldFail = true;
+    (updateSetEntryFields as jest.Mock).mockImplementation(() => {
+      if (shouldFail) {
+        throw new Error('disk unavailable');
+      }
+    });
+    const screen = renderScreen(<LiveWorkoutScreen />);
+
+    fireEvent.changeText(screen.getByTestId('input-workout-live-weight-set-2'), '72');
+
+    expect(screen.getByTestId('card-workout-live-save-error')).toBeTruthy();
+    expect(screen.getByText('Alterações não salvas')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('btn-workout-live-back'));
+    expect(router.back).not.toHaveBeenCalled();
+
+    shouldFail = false;
+    fireEvent.press(screen.getByTestId('btn-workout-live-retry-save'));
+
+    expect(screen.queryByTestId('card-workout-live-save-error')).toBeNull();
+    expect(updateSetEntryFields).toHaveBeenLastCalledWith({
       setId: 'set-2',
-      values: { weight_kg: 72, reps: 8 },
+      values: { weight_kg: 72 },
     });
-    expect(updateSetEntryFields).toHaveBeenCalledWith({
-      setId: 'set-cardio',
-      values: expect.objectContaining({ duration_seconds: 1800 }),
+
+    fireEvent.press(screen.getByTestId('btn-workout-live-back'));
+    expect(router.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('intercepts native navigation while a failed mutation is pending', () => {
+    (updateSetEntryFields as jest.Mock).mockImplementation(() => {
+      throw new Error('disk unavailable');
     });
-    expect(updateWorkoutExerciseNote).toHaveBeenCalledWith('we-1', 'Manter escápulas');
-    expect(updateWorkoutNote).toHaveBeenCalledWith('workout-1', 'Treino pesado');
+    const screen = renderScreen(<LiveWorkoutScreen />);
+    fireEvent.changeText(screen.getByTestId('input-workout-live-reps-set-2'), '9');
+
+    const beforeRemoveHandler = navigationAddListener.mock.calls.find(
+      ([eventName]) => eventName === 'beforeRemove',
+    )?.[1];
+    const preventDefault = jest.fn();
+
+    act(() => {
+      beforeRemoveHandler({ preventDefault, data: { action: { type: 'GO_BACK' } } });
+    });
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(navigationDispatch).not.toHaveBeenCalled();
   });
 
   it('starts the rest timer with the exact configured value and counts down without adding extra seconds', async () => {
@@ -855,24 +912,20 @@ describe('LiveWorkoutScreen phase 2', () => {
     expect(router.replace).toHaveBeenCalledWith(routes.home());
   });
 
-  it('flushes pending set drafts before replacing an exercise', () => {
+  it('does not rewrite already saved set drafts when replacing an exercise', () => {
     const screen = renderScreen(<LiveWorkoutScreen />);
 
     fireEvent.changeText(screen.getByTestId('input-workout-live-weight-set-2'), '72');
     fireEvent.changeText(screen.getByTestId('input-workout-live-reps-set-2'), '8');
+    expect(updateSetEntryFields).toHaveBeenCalledWith({ setId: 'set-2', values: { weight_kg: 72 } });
+    expect(updateSetEntryFields).toHaveBeenCalledWith({ setId: 'set-2', values: { reps: 8 } });
     fireEvent.press(screen.getByTestId('btn-workout-live-change-exercise-we-1'));
     (updateSetEntryFields as jest.Mock).mockClear();
 
     fireEvent.press(screen.getByTestId('item-workout-live-picker-exercise-2'));
 
-    expect(updateSetEntryFields).toHaveBeenCalledWith({
-      setId: 'set-2',
-      values: { weight_kg: 72, reps: 8 },
-    });
+    expect(updateSetEntryFields).not.toHaveBeenCalled();
     expect(replaceWorkoutExerciseExercise).toHaveBeenCalledWith('we-1', 'exercise-2');
-    expect((updateSetEntryFields as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
-      (replaceWorkoutExerciseExercise as jest.Mock).mock.invocationCallOrder[0],
-    );
   });
 
   it('cancels only the active rest notification before finishing the workout', async () => {
@@ -952,8 +1005,8 @@ describe('LiveWorkoutScreen phase 2', () => {
     fireEvent.press(screen.getByTestId('btn-workout-live-change-exercise-we-1'));
     fireEvent.press(screen.getByText('Novo exercício'));
 
-    expect(updateSetEntry).toHaveBeenCalledWith({ setId: 'set-1', field: 'weight_kg', value: 42.5 });
-    expect(updateSetEntry).toHaveBeenCalledWith({ setId: 'set-1', field: 'reps', value: 9 });
+    expect(updateSetEntryFields).toHaveBeenCalledWith({ setId: 'set-1', values: { weight_kg: 42.5 } });
+    expect(updateSetEntryFields).toHaveBeenCalledWith({ setId: 'set-1', values: { reps: 9 } });
     expect(updateWorkoutNote).toHaveBeenCalledWith('workout-1', 'Treino muito bom');
     expect(getWorkoutLiveModel).toHaveBeenCalledTimes(callsAfterRender);
     expect(router.push).toHaveBeenCalledWith(
@@ -973,9 +1026,9 @@ describe('LiveWorkoutScreen phase 2', () => {
     fireEvent.press(screen.getByTestId('btn-workout-live-complete-set-set-2'));
 
     await waitFor(() => expect(completeSetEntry).toHaveBeenCalledWith('set-2'));
-    expect(updateSetEntry).toHaveBeenCalledWith({ setId: 'set-2', field: 'weight_kg', value: 72 });
-    expect(updateSetEntry).toHaveBeenCalledWith({ setId: 'set-2', field: 'reps', value: 8 });
-    expect((updateSetEntry as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+    expect(updateSetEntryFields).toHaveBeenCalledWith({ setId: 'set-2', values: { weight_kg: 72 } });
+    expect(updateSetEntryFields).toHaveBeenCalledWith({ setId: 'set-2', values: { reps: 8 } });
+    expect((updateSetEntryFields as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
       (completeSetEntry as jest.Mock).mock.invocationCallOrder[0],
     );
   });
@@ -989,19 +1042,56 @@ describe('LiveWorkoutScreen phase 2', () => {
     fireEvent.press(screen.getByTestId('btn-workout-live-finish'));
 
     await waitFor(() => expect(finishWorkout).toHaveBeenCalledWith('workout-1'));
-    expect(updateSetEntry).toHaveBeenCalledWith({ setId: 'set-2', field: 'weight_kg', value: 51 });
-    expect(updateSetEntry).toHaveBeenCalledWith({ setId: 'set-2', field: 'reps', value: 9 });
-    const lastWeightUpdateOrder = [...(updateSetEntry as jest.Mock).mock.calls]
-      .map((call, index) => ({ call, order: (updateSetEntry as jest.Mock).mock.invocationCallOrder[index] }))
-      .filter(({ call }) => call[0]?.setId === 'set-2' && call[0]?.field === 'weight_kg')
+    expect(updateSetEntryFields).toHaveBeenCalledWith({ setId: 'set-2', values: { weight_kg: 51 } });
+    expect(updateSetEntryFields).toHaveBeenCalledWith({ setId: 'set-2', values: { reps: 9 } });
+    const lastWeightUpdateOrder = [...(updateSetEntryFields as jest.Mock).mock.calls]
+      .map((call, index) => ({ call, order: (updateSetEntryFields as jest.Mock).mock.invocationCallOrder[index] }))
+      .filter(({ call }) => call[0]?.setId === 'set-2' && call[0]?.values?.weight_kg === 51)
       .at(-1)?.order;
-    const lastRepsUpdateOrder = [...(updateSetEntry as jest.Mock).mock.calls]
-      .map((call, index) => ({ call, order: (updateSetEntry as jest.Mock).mock.invocationCallOrder[index] }))
-      .filter(({ call }) => call[0]?.setId === 'set-2' && call[0]?.field === 'reps')
+    const lastRepsUpdateOrder = [...(updateSetEntryFields as jest.Mock).mock.calls]
+      .map((call, index) => ({ call, order: (updateSetEntryFields as jest.Mock).mock.invocationCallOrder[index] }))
+      .filter(({ call }) => call[0]?.setId === 'set-2' && call[0]?.values?.reps === 9)
       .at(-1)?.order;
 
     expect(lastWeightUpdateOrder).toBeLessThan((finishWorkout as jest.Mock).mock.invocationCallOrder[0]);
     expect(lastRepsUpdateOrder).toBeLessThan((finishWorkout as jest.Mock).mock.invocationCallOrder[0]);
+  });
+
+  it('hides provisional PR feedback when a completed set is corrected', () => {
+    const completedModel = createLiveModel();
+    completedModel.exercises[0].sets[1].isCompleted = true;
+    (getWorkoutLiveModel as jest.Mock).mockReturnValue(completedModel);
+    act(() => {
+      useWorkoutUiStore.getState().pushPrMessage('Supino reto: carga(72 kg)');
+    });
+    const screen = renderScreen(<LiveWorkoutScreen />);
+
+    expect(screen.getByTestId('card-workout-live-pr-feedback')).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('input-workout-live-weight-set-2'), '71');
+
+    expect(screen.queryByTestId('card-workout-live-pr-feedback')).toBeNull();
+    expect(sendPrNotification).not.toHaveBeenCalled();
+  });
+
+  it('keeps the active workout and rest state when finalization fails', async () => {
+    (finishWorkout as jest.Mock).mockImplementation(() => {
+      throw new Error('database unavailable');
+    });
+    act(() => {
+      useWorkoutUiStore.getState().startRest(60, 'notification-active', 'set-2', 'workout-1');
+    });
+    const screen = renderScreen(<LiveWorkoutScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-workout-live-finish'));
+
+    await act(async () => undefined);
+    expect(cancelScheduledNotification).not.toHaveBeenCalledWith('notification-active');
+    expect(useWorkoutUiStore.getState().restNotificationId).toBe('notification-active');
+    expect(router.replace).not.toHaveBeenCalledWith(routes.workout.finish('workout-1'));
+    expect(screen.getByText('Não foi possível finalizar')).toBeTruthy();
+    expect(
+      screen.getByText('O treino continua em andamento e suas alterações foram preservadas. Tente novamente.'),
+    ).toBeTruthy();
   });
 
   it('keeps cardio drafts persisted while the user types without forcing a reload', () => {

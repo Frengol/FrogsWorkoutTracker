@@ -1,21 +1,37 @@
-jest.mock('@/src/shared/db/database', () => ({
-  createEntityBase: jest.fn(() => ({
-    id: 'entity-1',
-    createdAt: '2026-03-25T10:00:00.000Z',
-    updatedAt: '2026-03-25T10:00:00.000Z',
-    version: 1,
-    schemaVersion: 3,
-    syncState: 'local_only',
-    originDeviceId: 'device-1',
-  })),
-  database: {
+jest.mock('@/src/shared/db/database', () => {
+  const database = {
     execSync: jest.fn(),
     getAllSync: jest.fn(() => []),
     getFirstSync: jest.fn(),
     runSync: jest.fn(),
-  },
-  writeAuditLog: jest.fn(),
-}));
+  };
+
+  return {
+    createEntityBase: jest.fn(() => ({
+      id: 'entity-1',
+      createdAt: '2026-03-25T10:00:00.000Z',
+      updatedAt: '2026-03-25T10:00:00.000Z',
+      version: 1,
+      schemaVersion: 3,
+      syncState: 'local_only',
+      originDeviceId: 'device-1',
+    })),
+    database,
+    runInTransaction: jest.fn((optionsOrCallback, providedCallback) => {
+      const callback = typeof optionsOrCallback === 'function' ? optionsOrCallback : providedCallback;
+      database.execSync('BEGIN IMMEDIATE TRANSACTION');
+      try {
+        const result = callback();
+        database.execSync('COMMIT');
+        return result;
+      } catch (error) {
+        database.execSync('ROLLBACK');
+        throw error;
+      }
+    }),
+    writeAuditLog: jest.fn(),
+  };
+});
 
 jest.mock('@/src/modules/progress/service', () => ({
   refreshAnalyticsCaches: jest.fn(),
@@ -27,6 +43,7 @@ jest.mock('@/src/modules/routines/service', () => ({
 }));
 
 jest.mock('@/src/shared/diagnostics/service', () => ({
+  recordDiagnosticError: jest.fn(),
   runDiagnosticOperation: jest.fn((_input, callback) => callback()),
 }));
 
@@ -63,7 +80,10 @@ import {
 import { getRoutineDetails, saveRoutine } from '@/src/modules/routines/service';
 import { createEntityBase, database, writeAuditLog } from '@/src/shared/db/database';
 import { refreshAnalyticsCaches } from '@/src/modules/progress/service';
-import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
+import {
+  recordDiagnosticError,
+  runDiagnosticOperation,
+} from '@/src/shared/diagnostics/service';
 
 const createWorkoutRow = (overrides: Partial<any> = {}) => ({
   id: 'workout-routine',
@@ -233,6 +253,10 @@ describe('workouts service', () => {
         originDeviceId: 'device-1',
       };
     });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   it('returns the active workout when one is already in progress', () => {
@@ -1649,6 +1673,11 @@ describe('workouts service', () => {
       expect.any(String),
       'set-1',
     );
+    expect(database.runSync).toHaveBeenCalledWith(
+      expect.stringContaining('DELETE FROM pr_records'),
+      'set-1',
+      'set-1',
+    );
   });
 
   it('reapplies cardio-oriented previous values when weight, reps and rpe are missing', () => {
@@ -1891,22 +1920,25 @@ describe('workouts service', () => {
     updateWorkoutNote('workout-1', 'Treino forte');
 
     expect(database.runSync).toHaveBeenCalledWith(
-      'UPDATE set_entries SET reps = ?, updated_at = ? WHERE id = ?',
+      'UPDATE set_entries SET reps = ?, updated_at = ? WHERE id = ? AND (reps IS NOT ?)',
       10,
       expect.any(String),
       'set-1',
+      10,
     );
     expect(database.runSync).toHaveBeenCalledWith(
-      'UPDATE workout_exercises SET note = ?, updated_at = ? WHERE id = ?',
+      'UPDATE workout_exercises SET note = ?, updated_at = ? WHERE id = ? AND note IS NOT ?',
       'Controle',
       expect.any(String),
       'workout-exercise-1',
+      'Controle',
     );
     expect(database.runSync).toHaveBeenCalledWith(
-      'UPDATE workouts SET general_note = ?, updated_at = ? WHERE id = ?',
+      'UPDATE workouts SET general_note = ?, updated_at = ? WHERE id = ? AND general_note IS NOT ?',
       'Treino forte',
       expect.any(String),
       'workout-1',
+      'Treino forte',
     );
   });
 
@@ -1921,11 +1953,13 @@ describe('workouts service', () => {
 
     expect(database.execSync).toHaveBeenCalledWith('BEGIN');
     expect(database.runSync).toHaveBeenCalledWith(
-      'UPDATE set_entries SET reps = ?, weight_kg = ?, updated_at = ? WHERE id = ?',
+      'UPDATE set_entries SET reps = ?, weight_kg = ?, updated_at = ? WHERE id = ? AND (reps IS NOT ? OR weight_kg IS NOT ?)',
       8,
       72.5,
       expect.any(String),
       'set-1',
+      8,
+      72.5,
     );
     expect(database.runSync).toHaveBeenCalledWith(
       expect.stringContaining('UPDATE workout_draft_snapshots SET updated_at = ?'),
@@ -1933,6 +1967,57 @@ describe('workouts service', () => {
       'set-1',
     );
     expect(database.execSync).toHaveBeenCalledWith('COMMIT');
+  });
+
+  it('does not touch the draft snapshot when live set values are unchanged', () => {
+    (database.runSync as jest.Mock).mockReturnValueOnce({ changes: 0 });
+
+    expect(
+      updateSetEntryFields({
+        setId: 'set-1',
+        values: {
+          weight_kg: 72.5,
+          reps: 8,
+        },
+      }),
+    ).toBe(false);
+
+    expect(database.runSync).toHaveBeenCalledWith(
+      expect.stringContaining('weight_kg IS NOT ?'),
+      8,
+      72.5,
+      expect.any(String),
+      'set-1',
+      8,
+      72.5,
+    );
+    expect(
+      (database.runSync as jest.Mock).mock.calls.some(([sql]) =>
+        String(sql).includes('UPDATE workout_draft_snapshots'),
+      ),
+    ).toBe(false);
+  });
+
+  it('invalidates a provisional record when a completed set metric is corrected', () => {
+    (database.runSync as jest.Mock).mockReturnValueOnce({ changes: 1 });
+
+    expect(
+      updateSetEntryFields({
+        setId: 'set-completed',
+        values: { reps: 9 },
+      }),
+    ).toBe(true);
+
+    expect(database.runSync).toHaveBeenCalledWith(
+      expect.stringContaining('DELETE FROM pr_records'),
+      'set-completed',
+      'set-completed',
+    );
+    expect(
+      (database.runSync as jest.Mock).mock.calls.some(([sql]) =>
+        String(sql).includes('set_entries.is_completed = 1'),
+      ),
+    ).toBe(true);
   });
 
   it('touches the in-progress workout snapshot when live notes change', () => {
@@ -1949,6 +2034,21 @@ describe('workouts service', () => {
       expect.any(String),
       'workout-1',
     );
+  });
+
+  it('skips snapshot writes for unchanged live notes', () => {
+    (database.runSync as jest.Mock)
+      .mockReturnValueOnce({ changes: 0 })
+      .mockReturnValueOnce({ changes: 0 });
+
+    expect(updateWorkoutExerciseNote('workout-exercise-1', 'Controle')).toBe(false);
+    expect(updateWorkoutNote('workout-1', 'Treino forte')).toBe(false);
+
+    expect(
+      (database.runSync as jest.Mock).mock.calls.some(([sql]) =>
+        String(sql).includes('UPDATE workout_draft_snapshots'),
+      ),
+    ).toBe(false);
   });
 
   it('completes a set with default fallbacks when rows are missing', () => {
@@ -2308,6 +2408,32 @@ describe('workouts service', () => {
     expect(getWorkoutLiveModel('missing-workout')).toBeNull();
   });
 
+  it('summarizes a restored live workout clock without logging its timestamp', () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-08-09T17:42:10.000Z'));
+    mockWorkoutLiveModelQueries({
+      workout: createWorkoutRow({
+        id: 'restored-workout',
+        status: 'in_progress',
+        started_at: '2026-08-09T17:42:40.000Z',
+      }),
+      exercises: [],
+      setsByWorkoutExerciseId: {},
+    });
+
+    const model = getWorkoutLiveModel('restored-workout');
+    const diagnosticCall = (runDiagnosticOperation as jest.Mock).mock.calls.find(
+      ([input]) => input.operation === 'workouts.loadLiveModel',
+    );
+
+    expect(diagnosticCall?.[2](model)).toEqual({
+      exerciseCount: 0,
+      found: true,
+      workoutStatus: 'in_progress',
+      clockState: 'future',
+      clockDeltaBand: 'under_minute',
+    });
+  });
+
   it('falls back to an empty secondary muscle list when the exercise row omits that field', () => {
     (database.getAllSync as jest.Mock)
       .mockReturnValueOnce([
@@ -2584,6 +2710,58 @@ describe('workouts service', () => {
     );
     expect(prInsertCalls.some((call) => call[16] === 100 || call[16] === 1000)).toBe(false);
     expect(refreshAnalyticsCaches).toHaveBeenCalledTimes(1);
+  });
+
+  it('rolls back the whole finish operation when rebuilding derived records fails', () => {
+    (database.getFirstSync as jest.Mock).mockReturnValueOnce({
+      status: 'in_progress',
+      total_volume: 400,
+      total_reps: 8,
+      total_distance_meters: 0,
+      total_cardio_duration_seconds: 0,
+      started_at: '2026-03-25T10:00:00.000Z',
+    });
+    (database.runSync as jest.Mock).mockImplementation((sql: string) => {
+      if (String(sql).includes('DELETE FROM pr_records')) {
+        throw new Error('derived data failed');
+      }
+      return { changes: 1 };
+    });
+
+    expect(() => finishWorkout('workout-1')).toThrow('derived data failed');
+
+    expect(database.execSync).toHaveBeenCalledWith('BEGIN IMMEDIATE TRANSACTION');
+    expect(database.execSync).toHaveBeenCalledWith('ROLLBACK');
+    expect(database.execSync).not.toHaveBeenCalledWith('COMMIT');
+    expect(writeAuditLog).not.toHaveBeenCalledWith('workout', 'workout-1', 'finished', {});
+    expect(refreshAnalyticsCaches).not.toHaveBeenCalled();
+  });
+
+  it('keeps a committed finish successful when the post-commit analytics cache refresh fails', () => {
+    const cacheFailure = new Error('cache unavailable');
+    (database.getFirstSync as jest.Mock).mockReturnValueOnce({
+      status: 'in_progress',
+      total_volume: 400,
+      total_reps: 8,
+      total_distance_meters: 0,
+      total_cardio_duration_seconds: 0,
+      started_at: '2026-03-25T10:00:00.000Z',
+    });
+    (database.getAllSync as jest.Mock).mockReturnValue([]);
+    (refreshAnalyticsCaches as jest.Mock).mockImplementationOnce(() => {
+      throw cacheFailure;
+    });
+
+    expect(() => finishWorkout('workout-1')).not.toThrow();
+
+    expect(database.execSync).toHaveBeenCalledWith('COMMIT');
+    expect(writeAuditLog).toHaveBeenCalledWith('workout', 'workout-1', 'finished', {});
+    expect(recordDiagnosticError).toHaveBeenCalledWith({
+      scope: 'service',
+      operation: 'workouts.refreshAnalyticsAfterFinish',
+      code: 'analytics_refresh_after_finish_failed',
+      error: cacheFailure,
+    });
   });
 
   it('refinalizes completed workouts with the current elapsed duration and rebuilds derived data', () => {
