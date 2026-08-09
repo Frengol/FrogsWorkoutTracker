@@ -112,7 +112,6 @@ type CardioInputDraft = {
 };
 type RestScheduleDisposition = 'cancel' | 'ignore';
 type PrFeedbackDiagnosticDetail = {
-  scrollOffset: number;
   hasActiveRest: boolean;
 };
 
@@ -276,7 +275,6 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
   const workoutNoteInputRef = useRef(workoutNoteInput);
   const cardioInputsRef = useRef(cardioInputs);
   const flushLiveInputsRef = useRef<(targetSetId?: string) => void>(() => undefined);
-  const listScrollOffsetRef = useRef(0);
   const restScheduleGenerationRef = useRef(0);
   const staleRestScheduleDispositionsRef = useRef(new Map<number, RestScheduleDisposition>());
   const [, setTick] = useState(Date.now());
@@ -301,7 +299,6 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
     keyboardHeight,
     safeAreaBottom: insets.bottom,
     bottomOverlayHeight: restListGuard,
-    screenName: 'workout-live',
   });
   const {
     cancelMeasuredFocusReveal,
@@ -312,14 +309,12 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
   } = measuredListFocus;
   const handleExerciseListScrollOffset = useCallback(
     (offset: number) => {
-      listScrollOffsetRef.current = offset;
       handleListScrollOffset(offset);
     },
     [handleListScrollOffset],
   );
   const getPrFeedbackDiagnosticDetail = useCallback(
     () => ({
-      scrollOffset: listScrollOffsetRef.current,
       hasActiveRest: Boolean(useWorkoutUiStore.getState().restEndsAt),
     }),
     [],
@@ -1096,8 +1091,6 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
                     <SeriesNumberInput
                       accessibilityLabel={`Kg da série ${set.seriesLabel}`}
                       value={setInputs[set.id]?.weightInput ?? ''}
-                      diagnosticScreen="workout-live"
-                      diagnosticFieldId={`input-workout-live-weight-${set.id}`}
                       keyboardType="decimal-pad"
                       measuredFocusId={getSetFieldId(set.id, 'weightInput')}
                       onChangeText={(value) => updateSetInput(set.id, 'weightInput', value)}
@@ -1110,8 +1103,6 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
                     <SeriesNumberInput
                       accessibilityLabel={`Repetições da série ${set.seriesLabel}`}
                       value={setInputs[set.id]?.repsInput ?? ''}
-                      diagnosticScreen="workout-live"
-                      diagnosticFieldId={`input-workout-live-reps-${set.id}`}
                       keyboardType="number-pad"
                       measuredFocusId={getSetFieldId(set.id, 'repsInput')}
                       onChangeText={(value) => updateSetInput(set.id, 'repsInput', value)}

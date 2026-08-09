@@ -3,6 +3,13 @@ jest.mock('@/src/shared/db/database', () => ({
   writeAuditLog: jest.fn(),
 }));
 
+jest.mock('@/src/shared/diagnostics/service', () => ({
+  recordDiagnosticError: jest.fn(),
+  recordDiagnosticEvent: jest.fn(),
+  runDiagnosticAsyncOperation: jest.fn((_input, callback) => callback()),
+  runDiagnosticOperation: jest.fn((_input, callback) => callback()),
+}));
+
 import { router } from 'expo-router';
 import { Platform } from 'react-native';
 
@@ -17,6 +24,11 @@ import {
 } from '@/src/modules/notifications/service';
 import { routes } from '@/src/shared/navigation/routes';
 import { getNotificationPreferences, writeAuditLog } from '@/src/shared/db/database';
+import {
+  recordDiagnosticError,
+  recordDiagnosticEvent,
+  runDiagnosticAsyncOperation,
+} from '@/src/shared/diagnostics/service';
 
 describe('notifications service', () => {
   const expectNotificationDataToBePrimitive = (data: Record<string, unknown>) => {
@@ -50,6 +62,14 @@ describe('notifications service', () => {
       target: JSON.stringify({ routeKey: 'workoutStart' }),
     });
     expectNotificationDataToBePrimitive(notifications.__getScheduledRequests()[0].content.data);
+    expect(runDiagnosticAsyncOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'notifications.syncReminders',
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
   });
 
   it('recovers from a broken native scheduled notification queue before syncing reminders', async () => {
@@ -101,6 +121,13 @@ describe('notifications service', () => {
       'reminders_synced',
       expect.objectContaining({ reminderDays: [2, 4, 6], failedWeekdays: [4] }),
     );
+    expect(recordDiagnosticEvent).toHaveBeenCalledWith({
+      scope: 'service',
+      operation: 'notifications.syncReminders.partial',
+      phase: 'state',
+      level: 'warn',
+      detail: { failedCount: 1, scheduledCount: 2 },
+    });
   });
 
   it('rejects reminder sync only when every selected weekday fails', async () => {
@@ -182,6 +209,12 @@ describe('notifications service', () => {
       expect.objectContaining({ identifier: 'notification-1' }),
       expect.objectContaining({ identifier: 'notification-2' }),
     ]);
+    expect(recordDiagnosticError).toHaveBeenCalledWith({
+      scope: 'service',
+      operation: 'notifications.dismissDeliveredRest',
+      code: 'dismiss_delivered_rest_failed',
+      error: expect.any(Error),
+    });
   });
 
   it('respects notification toggles and deep-links responses', async () => {

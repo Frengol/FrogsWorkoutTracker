@@ -21,6 +21,11 @@ jest.mock('react-native', () => {
   };
 });
 
+jest.mock('@/src/shared/diagnostics/service', () => ({
+  recordDiagnosticError: jest.fn(),
+  recordDiagnosticEvent: jest.fn(),
+}));
+
 import { NativeModules, Platform } from 'react-native';
 
 import {
@@ -31,6 +36,10 @@ import {
   startAppUpdate,
   subscribeAppUpdateState,
 } from '@/src/modules/app-update/service';
+import {
+  recordDiagnosticError,
+  recordDiagnosticEvent,
+} from '@/src/shared/diagnostics/service';
 
 const nativeModule = () => (NativeModules as any).FrogAppUpdate as {
   checkForUpdate: jest.Mock;
@@ -93,6 +102,17 @@ describe('app update service', () => {
     expect(getAppUpdateState()).toEqual({
       status: 'available',
       availableVersionCode: 6,
+    });
+    expect(recordDiagnosticEvent).toHaveBeenCalledWith({
+      scope: 'service',
+      operation: 'appUpdate.check',
+      phase: 'start',
+    });
+    expect(recordDiagnosticEvent).toHaveBeenCalledWith({
+      scope: 'service',
+      operation: 'appUpdate.check',
+      phase: 'success',
+      detail: { status: 'available' },
     });
   });
 
@@ -262,11 +282,18 @@ describe('app update service', () => {
   });
 
   it('normalizes native failures into a friendly error state', async () => {
-    nativeModule().checkForUpdate.mockRejectedValueOnce(new Error('Play Store unavailable'));
+    const failure = new Error('Play Store unavailable');
+    nativeModule().checkForUpdate.mockRejectedValueOnce(failure);
 
     await expect(checkForUpdate()).resolves.toEqual({
       status: 'error',
       message: 'Não foi possível verificar agora.',
+    });
+    expect(recordDiagnosticError).toHaveBeenCalledWith({
+      scope: 'service',
+      operation: 'appUpdate.check',
+      code: 'app_update_check_failed',
+      error: failure,
     });
   });
 });

@@ -6,8 +6,10 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { exportWorkoutCsv } from '@/src/modules/data-transfer/service';
 import { WorkoutMediaGallery } from '@/src/modules/media/components';
 import { captureWorkoutPhoto, listWorkoutMedia, pickWorkoutMediaFromLibrary, removeWorkoutMedia } from '@/src/modules/media/service';
+import { isCardioExercise } from '@/src/modules/workouts/cardio';
 import { getWorkoutLiveModel, listWorkoutPrs } from '@/src/modules/workouts/service';
 import { getWorkoutSessionDurationLine, getWorkoutSessionStatusLine } from '@/src/modules/workouts/session-meta';
+import { WorkoutReadOnlyLog } from '@/src/modules/workouts/workout-read-only-log';
 import { getWorkoutCompletedSetsCount, getWorkoutMuscleSetBreakdown } from '@/src/modules/workouts/workout-summary';
 import { getPrMetricLabel, getWorkoutTitleLabel } from '@/src/shared/copy/labels';
 import { AppScreen, Card, HeaderIconButton, MetricTile, ScreenHeader } from '@/src/shared/design/ui';
@@ -84,6 +86,7 @@ export default function WorkoutDetailScreen() {
 
   const totalCompletedSets = getWorkoutCompletedSetsCount(model);
   const muscleSetBreakdown = getWorkoutMuscleSetBreakdown(model);
+  const hasCardioExercise = model.exercises.some(({ exercise }) => isCardioExercise(exercise));
 
   return (
     <AppScreen scroll testID="screen-workout-detail">
@@ -123,8 +126,14 @@ export default function WorkoutDetailScreen() {
         <MetricTile label="Duração" value={formatDuration(model.workout.durationSeconds)} />
         <MetricTile label="Volume" value={`${formatNumber(Math.round(model.workout.totalVolume))} kg`} />
         <MetricTile label="Reps" value={formatNumber(model.workout.totalReps)} />
-        <MetricTile label="Distância" value={formatDistance(model.workout.totalDistanceMeters)} />
-        <MetricTile label="Séries" value={formatNumber(totalCompletedSets)} />
+        {hasCardioExercise ? (
+          <MetricTile
+            label="Distância"
+            value={formatDistance(model.workout.totalDistanceMeters)}
+            testID="metric-workout-detail-distance"
+          />
+        ) : null}
+        <MetricTile label="Séries" value={formatNumber(totalCompletedSets)} testID="metric-workout-detail-sets" />
       </View>
 
       <Card variant="muted">
@@ -140,6 +149,11 @@ export default function WorkoutDetailScreen() {
           ))
         )}
       </Card>
+
+      <WorkoutReadOnlyLog
+        model={model}
+        onEdit={() => router.push(routes.workout.live(workoutId, { mode: 'history-edit' }))}
+      />
 
       <Card variant="muted">
         <Text style={styles.sectionTitle}>Notas gerais</Text>
@@ -160,18 +174,6 @@ export default function WorkoutDetailScreen() {
             </View>
           ))
         )}
-      </Card>
-
-      <Card variant="muted">
-        <Text style={styles.sectionTitle}>Blocos do treino</Text>
-        {model.exercises.map((exercise) => (
-          <View key={exercise.workoutExercise.id} style={styles.rowItem}>
-            <Text style={styles.itemTitle}>{exercise.exercise.name}</Text>
-            <Text style={styles.itemSubtitle}>
-              {exercise.sets.filter((set) => set.isCompleted).length} séries completas · {exercise.workoutExercise.note?.trim() || 'sem nota'}
-            </Text>
-          </View>
-        ))}
       </Card>
 
       <WorkoutMediaGallery

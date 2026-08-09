@@ -26,6 +26,10 @@ jest.mock('@/src/modules/routines/service', () => ({
   saveRoutine: jest.fn(() => 'routine-1'),
 }));
 
+jest.mock('@/src/shared/diagnostics/service', () => ({
+  runDiagnosticOperation: jest.fn((_input, callback) => callback()),
+}));
+
 import {
   addExerciseToWorkout,
   addSetToWorkoutExercise,
@@ -36,6 +40,7 @@ import {
   getActiveWorkout,
   getRoutineUpdateSuggestionForWorkout,
   getWorkoutLiveModel,
+  listActiveWorkouts,
   listCompletedWorkoutHistoryIds,
   listCompletedWorkoutsHistory,
   listWorkoutPrs,
@@ -58,6 +63,7 @@ import {
 import { getRoutineDetails, saveRoutine } from '@/src/modules/routines/service';
 import { createEntityBase, database, writeAuditLog } from '@/src/shared/db/database';
 import { refreshAnalyticsCaches } from '@/src/modules/progress/service';
+import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
 
 const createWorkoutRow = (overrides: Partial<any> = {}) => ({
   id: 'workout-routine',
@@ -246,6 +252,38 @@ describe('workouts service', () => {
     expect(startEmptyWorkout()).toBe('workout-1');
   });
 
+  it('lists every draft or in-progress workout so legacy duplicates can be handled explicitly', () => {
+    (database.getAllSync as jest.Mock).mockReturnValueOnce([
+      {
+        id: 'workout-newer',
+        title: 'Treino B',
+        started_at: '2026-03-25T11:00:00.000Z',
+        status: 'in_progress',
+      },
+      {
+        id: 'workout-older',
+        title: 'Treino A',
+        started_at: '2026-03-25T10:00:00.000Z',
+        status: 'draft',
+      },
+    ]);
+
+    expect(listActiveWorkouts()).toEqual([
+      expect.objectContaining({ id: 'workout-newer', status: 'in_progress' }),
+      expect.objectContaining({ id: 'workout-older', status: 'draft' }),
+    ]);
+    expect(database.getAllSync).toHaveBeenCalledWith(expect.stringContaining("status IN ('draft', 'in_progress')"));
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'workouts.listActive',
+        coalesce: true,
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
+  });
+
   it('starts an empty workout when there is no active session', () => {
     (database.getFirstSync as jest.Mock)
       .mockReturnValueOnce(null)
@@ -285,6 +323,15 @@ describe('workouts service', () => {
       0,
     );
     expect(writeAuditLog).toHaveBeenCalledWith('workout', 'entity-1', 'started_empty', {});
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'workouts.startEmpty',
+        errorCode: 'start_empty_workout_failed',
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
   });
 
   it('starts an empty workout even when there are no saved preferences', () => {
@@ -324,6 +371,56 @@ describe('workouts service', () => {
       0,
       0,
     );
+  });
+
+  it('replaces every active workout atomically when starting a quick workout with explicit permission', () => {
+    (database.getAllSync as jest.Mock).mockReturnValueOnce([
+      {
+        id: 'workout-1',
+        title: 'Treino A',
+        started_at: '2026-03-25T10:00:00.000Z',
+        status: 'draft',
+      },
+      {
+        id: 'workout-2',
+        title: 'Treino B',
+        started_at: '2026-03-25T11:00:00.000Z',
+        status: 'in_progress',
+      },
+    ]);
+    (database.getFirstSync as jest.Mock)
+      .mockReturnValueOnce({
+        title: 'Treino rápido',
+        started_at: '2026-03-25T10:00:00.000Z',
+        exercises_count: 0,
+        completed_sets: 0,
+      })
+      .mockReturnValueOnce(null);
+
+    expect(startEmptyWorkout({ replaceActive: true })).toBe('entity-1');
+
+    expect(database.execSync).toHaveBeenNthCalledWith(1, 'BEGIN');
+    expect(database.runSync).toHaveBeenCalledWith(
+      'UPDATE workouts SET status = ?, updated_at = ? WHERE id = ?',
+      'discarded',
+      expect.any(String),
+      'workout-1',
+    );
+    expect(database.runSync).toHaveBeenCalledWith(
+      'UPDATE workouts SET status = ?, updated_at = ? WHERE id = ?',
+      'discarded',
+      expect.any(String),
+      'workout-2',
+    );
+    expect(database.runSync).toHaveBeenCalledWith(
+      'DELETE FROM workout_draft_snapshots WHERE workout_id = ?',
+      'workout-1',
+    );
+    expect(database.runSync).toHaveBeenCalledWith(
+      'DELETE FROM workout_draft_snapshots WHERE workout_id = ?',
+      'workout-2',
+    );
+    expect(database.execSync).toHaveBeenNthCalledWith(2, 'COMMIT');
   });
 
   it('converts a completed quick workout into a reusable routine in the library', () => {
@@ -751,7 +848,10 @@ describe('workouts service', () => {
         'we-1': [
           createSetRow({ id: 'set-warmup', workout_exercise_id: 'we-1', set_index: 0, type: 'warmup', reps: 12 }),
           createSetRow({ id: 'set-1', workout_exercise_id: 'we-1', set_index: 1, reps: 10 }),
-          createSetRow({ id: 'set-2', workout_exercise_id: 'we-1', set_index: 2, type: 'failure', reps: 8 }),
+          createSetRow({ id: 'set-2', workout_exercise_id: 'we-1', set_index: 2, type: 'failure', reps: 9 }),
+          createSetRow({ id: 'set-3', workout_exercise_id: 'we-1', set_index: 3, type: 'failure', reps: 8 }),
+          createSetRow({ id: 'set-4', workout_exercise_id: 'we-1', set_index: 4, reps: 7 }),
+          createSetRow({ id: 'set-5', workout_exercise_id: 'we-1', set_index: 5, type: 'failure', reps: 6 }),
         ],
       },
     });
@@ -767,8 +867,8 @@ describe('workouts service', () => {
         exercises: [
           {
             exerciseId: 'exercise-1',
-            targetSets: 2,
-            targetRepsLabel: '8-10',
+            targetSets: 5,
+            targetRepsLabel: '6-10',
             restSeconds: 120,
             cardioDurationSeconds: null,
             cardioDistanceMeters: null,
@@ -778,7 +878,7 @@ describe('workouts service', () => {
             privateLink: '',
             supersetGroup: 'A',
             warmupEnabled: true,
-            setTypes: ['warmup', 'normal', 'failure'],
+            setTypes: ['warmup', 'normal', 'failure', 'failure', 'normal', 'failure'],
           },
         ],
       },
@@ -793,26 +893,54 @@ describe('workouts service', () => {
   it('starts a workout from a saved workout and creates exercise blocks', () => {
     (database.getFirstSync as jest.Mock)
       .mockReturnValueOnce({ id: 'routine-1', name: 'Push Day' })
-      .mockReturnValueOnce({
-        weight_kg: 60,
-        reps: 8,
-        duration_seconds: null,
-        distance_meters: null,
-        rpe: null,
-      })
+      .mockReturnValueOnce(null)
+      .mockReturnValueOnce({ id: 'previous-workout-exercise-1' })
       .mockReturnValueOnce({ id: 'draft-1' });
-    (database.getAllSync as jest.Mock).mockReturnValueOnce([
-      {
-        exercise_id: 'exercise-1',
-        sort_order: 0,
-        target_sets: 2,
-        rest_seconds: 120,
-        note: 'Controle',
-        superset_group: '',
-        warmup_enabled: 1,
-        set_type_sequence_json: JSON.stringify(['warmup', 'normal', 'failure']),
-      },
-    ]);
+    (database.getAllSync as jest.Mock)
+      .mockReturnValueOnce([
+        {
+          exercise_id: 'exercise-1',
+          sort_order: 0,
+          target_sets: 2,
+          rest_seconds: 120,
+          note: 'Controle',
+          superset_group: '',
+          warmup_enabled: 1,
+          set_type_sequence_json: JSON.stringify(['warmup', 'normal', 'failure']),
+        },
+      ])
+      .mockReturnValueOnce([
+        {
+          type: 'warmup',
+          weight_kg: 60,
+          reps: 8,
+          duration_seconds: null,
+          distance_meters: null,
+          speed: null,
+          elevation: null,
+          rpe: null,
+        },
+        {
+          type: 'normal',
+          weight_kg: 65,
+          reps: 8,
+          duration_seconds: null,
+          distance_meters: null,
+          speed: null,
+          elevation: null,
+          rpe: null,
+        },
+        {
+          type: 'failure',
+          weight_kg: 70,
+          reps: 6,
+          duration_seconds: null,
+          distance_meters: null,
+          speed: null,
+          elevation: null,
+          rpe: null,
+        },
+      ]);
 
     const workoutId = startRoutineWorkout('routine-1');
 
@@ -868,82 +996,400 @@ describe('workouts service', () => {
     expect(writeAuditLog).toHaveBeenCalledWith('workout', 'entity-1', 'started_from_routine', { routineId: 'routine-1' });
   });
 
-  it('returns null when the saved workout cannot be found', () => {
+  it('inherits completed warmups and working types while keeping the routine working-set count', () => {
+    (database.getFirstSync as jest.Mock)
+      .mockReturnValueOnce({ id: 'routine-1', name: 'Pull' })
+      .mockReturnValueOnce(null)
+      .mockReturnValueOnce({ id: 'previous-workout-exercise-1' })
+      .mockReturnValueOnce({
+        title: 'Pull',
+        started_at: '2026-03-25T10:00:00.000Z',
+        exercises_count: 1,
+        completed_sets: 0,
+      })
+      .mockReturnValueOnce(null);
+    (database.getAllSync as jest.Mock)
+      .mockReturnValueOnce([
+        {
+          exercise_id: 'exercise-1',
+          muscle_group: 'back',
+          equipment: 'cable',
+          sort_order: 0,
+          target_sets: 3,
+          rest_seconds: 90,
+          note: '',
+          superset_group: '',
+          warmup_enabled: 0,
+          set_type_sequence_json: JSON.stringify(['normal', 'normal', 'normal']),
+        },
+      ])
+      .mockReturnValueOnce([
+        {
+          type: 'warmup',
+          reps: 12,
+          weight_kg: 30,
+          duration_seconds: null,
+          distance_meters: null,
+          speed: null,
+          elevation: null,
+          rpe: null,
+        },
+        {
+          type: 'warmup',
+          reps: 10,
+          weight_kg: 40,
+          duration_seconds: null,
+          distance_meters: null,
+          speed: null,
+          elevation: null,
+          rpe: null,
+        },
+        {
+          type: 'normal',
+          reps: 8,
+          weight_kg: 73,
+          duration_seconds: null,
+          distance_meters: null,
+          speed: null,
+          elevation: null,
+          rpe: null,
+        },
+        {
+          type: 'failure',
+          reps: 8,
+          weight_kg: 79.8,
+          duration_seconds: null,
+          distance_meters: null,
+          speed: null,
+          elevation: null,
+          rpe: null,
+        },
+        {
+          type: 'failure',
+          reps: 6,
+          weight_kg: 86.6,
+          duration_seconds: null,
+          distance_meters: null,
+          speed: null,
+          elevation: null,
+          rpe: null,
+        },
+        {
+          type: 'normal',
+          reps: 5,
+          weight_kg: 90,
+          duration_seconds: null,
+          distance_meters: null,
+          speed: null,
+          elevation: null,
+          rpe: null,
+        },
+      ]);
+
+    expect(startRoutineWorkout('routine-1')).toBe('entity-1');
+
+    const setEntryCalls = (database.runSync as jest.Mock).mock.calls.filter(([sql]) =>
+      String(sql).includes('INSERT INTO set_entries'),
+    );
+    expect(setEntryCalls.map((call) => call[13])).toEqual(['warmup', 'warmup', 'normal', 'failure', 'failure']);
+    expect(database.runSync).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO workout_exercises'),
+      'entity-2',
+      expect.any(String),
+      expect.any(String),
+      null,
+      1,
+      3,
+      null,
+      'local_only',
+      null,
+      'device-1',
+      'entity-1',
+      'exercise-1',
+      0,
+      '',
+      90,
+      '30 kg x 12',
+      '',
+    );
+    expect((database.getFirstSync as jest.Mock).mock.calls[2][0]).toContain('se.is_completed = 1');
+    expect((database.getAllSync as jest.Mock).mock.calls[1][0]).toContain('is_completed = 1');
+    expect(saveRoutine).not.toHaveBeenCalled();
+  });
+
+  it('keeps cardio routine exercises as one normal set even when legacy history contains strength set types', () => {
+    (database.getFirstSync as jest.Mock)
+      .mockReturnValueOnce({ id: 'routine-1', name: 'Cardio' })
+      .mockReturnValueOnce(null)
+      .mockReturnValueOnce({ id: 'previous-workout-exercise-cardio' })
+      .mockReturnValueOnce({
+        title: 'Cardio',
+        started_at: '2026-03-25T10:00:00.000Z',
+        exercises_count: 1,
+        completed_sets: 0,
+      })
+      .mockReturnValueOnce(null);
+    (database.getAllSync as jest.Mock)
+      .mockReturnValueOnce([
+        {
+          exercise_id: 'exercise-cardio',
+          muscle_group: 'cardio',
+          equipment: 'cardio_machine',
+          sort_order: 0,
+          target_sets: 3,
+          rest_seconds: 90,
+          cardio_duration_seconds: 1200,
+          cardio_distance_meters: 5000,
+          cardio_speed: 12,
+          cardio_elevation: 2,
+          note: '',
+          superset_group: '',
+          warmup_enabled: 1,
+          set_type_sequence_json: JSON.stringify(['warmup', 'failure', 'failure']),
+        },
+      ])
+      .mockReturnValueOnce([
+        {
+          type: 'warmup',
+          reps: null,
+          weight_kg: null,
+          duration_seconds: 300,
+          distance_meters: 1000,
+          speed: 10,
+          elevation: 1,
+          rpe: null,
+        },
+        {
+          type: 'failure',
+          reps: null,
+          weight_kg: null,
+          duration_seconds: 900,
+          distance_meters: 4000,
+          speed: 12,
+          elevation: 2,
+          rpe: null,
+        },
+      ]);
+
+    expect(startRoutineWorkout('routine-1')).toBe('entity-1');
+
+    const setEntryCalls = (database.runSync as jest.Mock).mock.calls.filter(([sql]) =>
+      String(sql).includes('INSERT INTO set_entries'),
+    );
+    expect(setEntryCalls).toHaveLength(1);
+    expect(setEntryCalls[0][13]).toBe('normal');
+  });
+
+  it('preserves active workouts when a replacement routine cannot be found', () => {
     (database.getFirstSync as jest.Mock).mockReturnValue(null);
 
-    expect(startRoutineWorkout('missing-routine')).toBeNull();
+    expect(startRoutineWorkout('missing-routine', { replaceActive: true })).toBeNull();
+    expect(database.getAllSync).not.toHaveBeenCalled();
+    expect(database.execSync).not.toHaveBeenCalled();
+  });
+
+  it('reuses an active workout when a caller starts a routine without replacement permission', () => {
+    (database.getFirstSync as jest.Mock)
+      .mockReturnValueOnce({ id: 'routine-1', name: 'Push Day' })
+      .mockReturnValueOnce({
+        id: 'workout-active',
+        title: 'Treino em andamento',
+        started_at: '2026-03-25T10:00:00.000Z',
+        status: 'in_progress',
+      });
+
+    expect(startRoutineWorkout('routine-1')).toBe('workout-active');
+    expect(database.runSync).not.toHaveBeenCalledWith(expect.stringContaining('INSERT INTO workouts'), expect.anything());
+  });
+
+  it('validates the routine before replacing all active workouts in one transaction', () => {
+    (database.getFirstSync as jest.Mock)
+      .mockReturnValueOnce({ id: 'routine-1', name: 'Push Day' })
+      .mockReturnValueOnce({
+        title: 'Push Day',
+        started_at: '2026-03-25T10:00:00.000Z',
+        exercises_count: 0,
+        completed_sets: 0,
+      })
+      .mockReturnValueOnce(null);
+    (database.getAllSync as jest.Mock)
+      .mockReturnValueOnce([
+        {
+          id: 'workout-1',
+          title: 'Treino A',
+          started_at: '2026-03-25T10:00:00.000Z',
+          status: 'draft',
+        },
+        {
+          id: 'workout-2',
+          title: 'Treino B',
+          started_at: '2026-03-25T11:00:00.000Z',
+          status: 'in_progress',
+        },
+      ])
+      .mockReturnValueOnce([]);
+
+    expect(startRoutineWorkout('routine-1', { replaceActive: true })).toBe('entity-1');
+
+    expect((database.getFirstSync as jest.Mock).mock.calls[0]).toEqual(['SELECT id, name FROM routines WHERE id = ?', 'routine-1']);
+    expect(database.execSync).toHaveBeenNthCalledWith(1, 'BEGIN');
+    expect(database.runSync).toHaveBeenCalledWith(
+      'UPDATE workouts SET status = ?, updated_at = ? WHERE id = ?',
+      'discarded',
+      expect.any(String),
+      'workout-1',
+    );
+    expect(database.runSync).toHaveBeenCalledWith(
+      'UPDATE workouts SET status = ?, updated_at = ? WHERE id = ?',
+      'discarded',
+      expect.any(String),
+      'workout-2',
+    );
+    expect(database.runSync).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO workouts'),
+      'entity-1',
+      expect.any(String),
+      expect.any(String),
+      null,
+      1,
+      3,
+      null,
+      'local_only',
+      null,
+      'device-1',
+      'routine-1',
+      'Push Day',
+      'in_progress',
+      'routine',
+      expect.any(String),
+      null,
+      0,
+      '',
+      0,
+      0,
+      0,
+    );
+    expect(database.execSync).toHaveBeenNthCalledWith(2, 'COMMIT');
+  });
+
+  it('rolls back replacement when creating the requested routine workout fails', () => {
+    (database.getFirstSync as jest.Mock).mockReturnValueOnce({ id: 'routine-1', name: 'Push Day' });
+    (database.getAllSync as jest.Mock).mockReturnValueOnce([
+      {
+        id: 'workout-active',
+        title: 'Treino atual',
+        started_at: '2026-03-25T10:00:00.000Z',
+        status: 'in_progress',
+      },
+    ]);
+    (database.runSync as jest.Mock).mockImplementation((sql: string) => {
+      if (sql.includes('INSERT INTO workouts')) {
+        throw new Error('database unavailable');
+      }
+    });
+
+    expect(() => startRoutineWorkout('routine-1', { replaceActive: true })).toThrow('database unavailable');
+    expect(database.execSync).toHaveBeenNthCalledWith(1, 'BEGIN');
+    expect(database.execSync).toHaveBeenNthCalledWith(2, 'ROLLBACK');
+    expect(database.execSync).not.toHaveBeenCalledWith('COMMIT');
   });
 
   it('formats previous performance from duration, distance and reps-only fallbacks when starting a saved workout', () => {
     (database.getFirstSync as jest.Mock)
       .mockReturnValueOnce({ id: 'routine-1', name: 'Condicionamento' })
-      .mockReturnValueOnce({
-        weight_kg: null,
-        reps: null,
-        duration_seconds: 45,
-        distance_meters: 250,
-        rpe: null,
-      })
-      .mockReturnValueOnce({
-        weight_kg: null,
-        reps: null,
-        duration_seconds: 30,
-        distance_meters: null,
-        rpe: null,
-      })
-      .mockReturnValueOnce({
-        weight_kg: null,
-        reps: null,
-        duration_seconds: null,
-        distance_meters: 400,
-        rpe: null,
-      })
-      .mockReturnValueOnce({
-        weight_kg: null,
-        reps: 20,
-        duration_seconds: null,
-        distance_meters: null,
-        rpe: null,
-      })
+      .mockReturnValueOnce(null)
+      .mockReturnValueOnce({ id: 'previous-workout-exercise-1' })
+      .mockReturnValueOnce({ id: 'previous-workout-exercise-2' })
+      .mockReturnValueOnce({ id: 'previous-workout-exercise-3' })
+      .mockReturnValueOnce({ id: 'previous-workout-exercise-4' })
       .mockReturnValueOnce({ id: 'draft-1' });
-    (database.getAllSync as jest.Mock).mockReturnValueOnce([
-      {
-        exercise_id: 'exercise-1',
-        sort_order: 0,
-        target_sets: 1,
-        rest_seconds: 60,
-        note: null,
-        superset_group: null,
-        warmup_enabled: 0,
-      },
-      {
-        exercise_id: 'exercise-2',
-        sort_order: 1,
-        target_sets: 1,
-        rest_seconds: 60,
-        note: null,
-        superset_group: null,
-        warmup_enabled: 0,
-      },
-      {
-        exercise_id: 'exercise-3',
-        sort_order: 2,
-        target_sets: 1,
-        rest_seconds: 60,
-        note: null,
-        superset_group: null,
-        warmup_enabled: 0,
-      },
-      {
-        exercise_id: 'exercise-4',
-        sort_order: 3,
-        target_sets: 1,
-        rest_seconds: 60,
-        note: null,
-        superset_group: null,
-        warmup_enabled: 0,
-      },
-    ]);
+    (database.getAllSync as jest.Mock)
+      .mockReturnValueOnce([
+        {
+          exercise_id: 'exercise-1',
+          sort_order: 0,
+          target_sets: 1,
+          rest_seconds: 60,
+          note: null,
+          superset_group: null,
+          warmup_enabled: 0,
+        },
+        {
+          exercise_id: 'exercise-2',
+          sort_order: 1,
+          target_sets: 1,
+          rest_seconds: 60,
+          note: null,
+          superset_group: null,
+          warmup_enabled: 0,
+        },
+        {
+          exercise_id: 'exercise-3',
+          sort_order: 2,
+          target_sets: 1,
+          rest_seconds: 60,
+          note: null,
+          superset_group: null,
+          warmup_enabled: 0,
+        },
+        {
+          exercise_id: 'exercise-4',
+          sort_order: 3,
+          target_sets: 1,
+          rest_seconds: 60,
+          note: null,
+          superset_group: null,
+          warmup_enabled: 0,
+        },
+      ])
+      .mockReturnValueOnce([
+        {
+          type: 'normal',
+          weight_kg: null,
+          reps: null,
+          duration_seconds: 45,
+          distance_meters: 250,
+          speed: null,
+          elevation: null,
+          rpe: null,
+        },
+      ])
+      .mockReturnValueOnce([
+        {
+          type: 'normal',
+          weight_kg: null,
+          reps: null,
+          duration_seconds: 30,
+          distance_meters: null,
+          speed: null,
+          elevation: null,
+          rpe: null,
+        },
+      ])
+      .mockReturnValueOnce([
+        {
+          type: 'normal',
+          weight_kg: null,
+          reps: null,
+          duration_seconds: null,
+          distance_meters: 400,
+          speed: null,
+          elevation: null,
+          rpe: null,
+        },
+      ])
+      .mockReturnValueOnce([
+        {
+          type: 'normal',
+          weight_kg: null,
+          reps: 20,
+          duration_seconds: null,
+          distance_meters: null,
+          speed: null,
+          elevation: null,
+          rpe: null,
+        },
+      ]);
 
     startRoutineWorkout('routine-1');
 
@@ -959,6 +1405,7 @@ describe('workouts service', () => {
   it('falls back to an empty previous performance when the saved workout history has no comparable values', () => {
     (database.getFirstSync as jest.Mock)
       .mockReturnValueOnce({ id: 'routine-1', name: 'Sessão técnica' })
+      .mockReturnValueOnce(null)
       .mockReturnValueOnce({
         weight_kg: null,
         reps: null,
@@ -1521,6 +1968,15 @@ describe('workouts service', () => {
       .mockReturnValueOnce(null);
 
     expect(completeSetEntry('set-1')).toEqual({ restSeconds: 90, prMessage: null });
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'workouts.completeSet',
+        entity: { kind: 'set', id: 'set-1' },
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
   });
 
   it('completes a set without creating PRs when all values are zero or below the current record', () => {
@@ -1831,7 +2287,19 @@ describe('workouts service', () => {
     expect(model?.workout.title).toBe('Treino A');
     expect(model?.exercises[0].exercise.name).toBe('Supino reto');
     expect(model?.exercises[0].sets[0].seriesLabel).toBe('1');
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'workouts.loadLiveModel',
+        entity: { kind: 'workout', id: 'workout-1' },
+        coalesce: true,
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
     expect(model?.exercises[0].sets[0].previousMatchLabel).toBe('60 kg x 8');
+    expect((database.getFirstSync as jest.Mock).mock.calls[2][0]).toContain('se.is_completed = 1');
+    expect((database.getAllSync as jest.Mock).mock.calls[2][0]).toContain('is_completed = 1');
   });
 
   it('returns null when the live workout model cannot find the workout', () => {
@@ -1967,6 +2435,16 @@ describe('workouts service', () => {
       'discarded',
       expect.any(String),
       'workout-2',
+    );
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'workouts.finish' }),
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'workouts.discard' }),
+      expect.any(Function),
+      expect.any(Function),
     );
   });
 
@@ -2563,6 +3041,59 @@ describe('workouts service', () => {
       startedAt: '2026-03-24T10:00:00.000Z',
       durationSeconds: 5400,
     });
+  });
+
+  it('diagnoses live workout mutations without forwarding notes, loads or repetitions', () => {
+    (database.getFirstSync as jest.Mock).mockReturnValueOnce({ next_index: 2 });
+
+    addSetToWorkoutExercise('workout-exercise-1');
+    updateSetEntryFields({
+      setId: 'set-1',
+      values: { weight_kg: 82.5, reps: 7 },
+    });
+    updateWorkoutExerciseNote('workout-exercise-1', 'Nota ultrassecreta');
+    updateWorkoutNote('workout-1', 'Treino ultrassecreto');
+    reorderWorkoutExercises('workout-1', ['workout-exercise-2', 'workout-exercise-1']);
+
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: 'workouts.addSet',
+        entity: { kind: 'workoutExercise', id: 'workout-exercise-1' },
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: 'workouts.updateSetFields',
+        entity: { kind: 'set', id: 'set-1' },
+        detail: { fieldCount: 2 },
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'workouts.updateExerciseNote' }),
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'workouts.updateNote' }),
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'workouts.reorderExercises', detail: { itemCount: 2 } }),
+      expect.any(Function),
+      expect.any(Function),
+    );
+
+    const diagnosticInputs = (runDiagnosticOperation as jest.Mock).mock.calls.map(([input]) => input);
+    const serializedInputs = JSON.stringify(diagnosticInputs);
+    expect(serializedInputs).not.toContain('Nota ultrassecreta');
+    expect(serializedInputs).not.toContain('Treino ultrassecreto');
+    expect(serializedInputs).not.toContain('82.5');
+    expect(serializedInputs).not.toContain('"reps"');
   });
 
 });

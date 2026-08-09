@@ -7,8 +7,6 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { recordDiagnosticEvent } from '@/src/shared/diagnostics/service';
-
 export const KEYBOARD_REVEAL_DELAY_MS = 250;
 export const KEYBOARD_OPEN_REVEAL_DELAY_MS = 80;
 export const KEYBOARD_SETTLED_REVEAL_DELAY_MS = 320;
@@ -31,7 +29,6 @@ type MeasuredScrollOptions = {
   bottomOverlayHeight?: number;
   topGuard?: number;
   gap?: number;
-  screenName?: string;
 };
 
 export type MeasurableNode = {
@@ -177,7 +174,6 @@ const useMeasuredScrollableFocus = ({
   bottomOverlayHeight = 0,
   topGuard = 0,
   gap = KEYBOARD_FOCUSED_FIELD_GAP,
-  screenName = 'unknown',
 }: MeasuredScrollOptions & {
   scrollToMeasuredOffset: (offset: number) => void;
 }) => {
@@ -212,35 +208,26 @@ const useMeasuredScrollableFocus = ({
     latestKeyboardHeightRef.current = keyboardHeight;
   }, [keyboardHeight]);
 
-  const updateMeasuredScrollOffset = useCallback(
-    (offset: number) => {
-      scrollOffsetRef.current = offset;
+  const updateMeasuredScrollOffset = useCallback((offset: number) => {
+    scrollOffsetRef.current = offset;
 
-      const pendingTarget = pendingScrollTargetRef.current;
-      if (pendingTarget && hasPendingScrollSettled(pendingTarget, offset)) {
-        pendingScrollTargetRef.current = null;
+    const pendingTarget = pendingScrollTargetRef.current;
+    if (pendingTarget && hasPendingScrollSettled(pendingTarget, offset)) {
+      pendingScrollTargetRef.current = null;
 
-        if (
-          pendingTarget.revalidateOnSettle &&
-          lastFocusedIdRef.current === pendingTarget.fieldId &&
-          latestKeyboardHeightRef.current > 0
-        ) {
-          clearPendingMeasuredReveals();
-          scheduleMeasuredRevealRef.current(pendingTarget.fieldId, KEYBOARD_OPEN_REVEAL_DELAY_MS);
-        }
+      if (
+        pendingTarget.revalidateOnSettle &&
+        lastFocusedIdRef.current === pendingTarget.fieldId &&
+        latestKeyboardHeightRef.current > 0
+      ) {
+        clearPendingMeasuredReveals();
+        scheduleMeasuredRevealRef.current(pendingTarget.fieldId, KEYBOARD_OPEN_REVEAL_DELAY_MS);
       }
-
-      recordDiagnosticEvent({
-        type: 'scroll',
-        screen: screenName,
-        offset,
-      });
-    },
-    [clearPendingMeasuredReveals, screenName],
-  );
+    }
+  }, [clearPendingMeasuredReveals]);
 
   const scrollMeasuredLayout = useCallback(
-    (fieldId: string, layout: StoredLayout, source: 'measureInWindow' | 'layoutFallback') => {
+    (fieldId: string, layout: StoredLayout) => {
       const currentOffset = scrollOffsetRef.current;
       const targetOffset = calculateMeasuredScrollOffset({
         currentOffset,
@@ -258,34 +245,6 @@ const useMeasuredScrollableFocus = ({
       );
       const didScroll = targetOffset !== currentOffset && !isWaitingForSameField;
 
-      recordDiagnosticEvent({
-        type: 'measure',
-        screen: screenName,
-        fieldId,
-        fieldTop: layout.y,
-        fieldBottom: layout.y + layout.height,
-        visibleTop: topGuard,
-        visibleBottom,
-        keyboardHeight,
-        safeAreaBottom,
-        bottomOverlayHeight,
-        currentOffset,
-        targetOffset,
-        didScroll,
-        source,
-      });
-
-      if (isWaitingForSameField && targetOffset !== currentOffset && pendingTarget) {
-        recordDiagnosticEvent({
-          type: 'suppressed_pending_scroll',
-          screen: screenName,
-          fieldId,
-          currentOffset,
-          targetOffset,
-          pendingOffset: pendingTarget.offset,
-        });
-      }
-
       if (didScroll) {
         pendingScrollTargetRef.current = {
           fieldId,
@@ -296,7 +255,7 @@ const useMeasuredScrollableFocus = ({
         scrollToMeasuredOffset(targetOffset);
       }
     },
-    [bottomOverlayHeight, gap, keyboardHeight, safeAreaBottom, screenName, scrollToMeasuredOffset, topGuard, visibleBottom],
+    [gap, scrollToMeasuredOffset, topGuard, visibleBottom],
   );
 
   const measureAndReveal = useCallback(
@@ -306,35 +265,21 @@ const useMeasuredScrollableFocus = ({
         let didMeasure = false;
         node.measureInWindow((_x, y, _width, height) => {
           didMeasure = true;
-          scrollMeasuredLayout(fieldId, { y, height }, 'measureInWindow');
+          scrollMeasuredLayout(fieldId, { y, height });
         });
 
         if (didMeasure || process.env.NODE_ENV !== 'test') {
           return;
         }
 
-        recordDiagnosticEvent({
-          type: 'measure_error',
-          screen: screenName,
-          fieldId,
-          reason: 'measureInWindow_no_callback',
-        });
       }
 
       const fallbackLayout = focusableLayoutsRef.current.get(fieldId);
       if (fallbackLayout) {
-        scrollMeasuredLayout(fieldId, fallbackLayout, 'layoutFallback');
-        return;
+        scrollMeasuredLayout(fieldId, fallbackLayout);
       }
-
-      recordDiagnosticEvent({
-        type: 'measure_error',
-        screen: screenName,
-        fieldId,
-        reason: 'missing_measurement',
-      });
     },
-    [screenName, scrollMeasuredLayout],
+    [scrollMeasuredLayout],
   );
 
   const scheduleMeasuredReveal = useCallback(
@@ -359,15 +304,10 @@ const useMeasuredScrollableFocus = ({
         pendingScrollTargetRef.current = null;
       }
       lastFocusedIdRef.current = fieldId;
-      recordDiagnosticEvent({
-        type: 'focus',
-        screen: screenName,
-        fieldId,
-      });
       measureAndReveal(fieldId);
       scheduleMeasuredReveal(fieldId, keyboardHeight > 0 ? KEYBOARD_OPEN_REVEAL_DELAY_MS : KEYBOARD_REVEAL_DELAY_MS);
     },
-    [clearPendingMeasuredReveals, keyboardHeight, measureAndReveal, scheduleMeasuredReveal, screenName],
+    [clearPendingMeasuredReveals, keyboardHeight, measureAndReveal, scheduleMeasuredReveal],
   );
 
   const registerFocusable = useCallback(
@@ -417,14 +357,6 @@ const useMeasuredScrollableFocus = ({
       return;
     }
 
-    recordDiagnosticEvent({
-      type: 'keyboard',
-      screen: screenName,
-      status: keyboardHeight > 0 ? 'show' : 'hide',
-      height: keyboardHeight,
-        previousHeight,
-    });
-
     clearPendingMeasuredReveals();
 
     if (keyboardHeight <= 0 && previousHeight > 0) {
@@ -438,7 +370,7 @@ const useMeasuredScrollableFocus = ({
     }
 
     previousKeyboardHeightRef.current = keyboardHeight;
-  }, [clearPendingMeasuredReveals, keyboardHeight, scheduleMeasuredReveal, screenName]);
+  }, [clearPendingMeasuredReveals, keyboardHeight, scheduleMeasuredReveal]);
 
   useEffect(() => clearPendingMeasuredReveals, [clearPendingMeasuredReveals]);
 

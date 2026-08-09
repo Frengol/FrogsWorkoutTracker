@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.9-beta - Catálogo revisado e compatibilidade de dados
+
+- Catálogo padrão ampliado para 302 exercícios, com nomes e aliases revisados, nova Remada serrote articulada e importação segura de padrões por slug canônico; personalizados e identidades desconhecidas continuam sob revisão manual.
+- APK de diagnóstico agora exporta logs técnicos cronológicos de navegação, serviços, SQLite e erros, sem conteúdo pessoal, valores digitados ou dados de layout.
+
 ## v0.1.8-beta - Rotinas com tipos de série e descanso refinado
 
 - Rotinas agora preservam a sequência de séries de aquecimento e falha ao criar, editar, duplicar, iniciar treino, atualizar após treino, exportar/importar JSON e restaurar backup.

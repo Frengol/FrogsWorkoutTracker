@@ -17,6 +17,10 @@ jest.mock('@/src/shared/db/database', () => ({
   writeAuditLog: jest.fn(),
 }));
 
+jest.mock('@/src/shared/diagnostics/service', () => ({
+  runDiagnosticOperation: jest.fn((_input, callback) => callback()),
+}));
+
 import {
   createQuickWeightEntry,
   deleteBodyMeasurement,
@@ -26,6 +30,7 @@ import {
   saveBodyMeasurement,
 } from '@/src/modules/measurements/service';
 import { database, getAppUser, writeAuditLog } from '@/src/shared/db/database';
+import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
 
 const measurementRow = {
   id: 'measurement-1',
@@ -66,6 +71,15 @@ describe('measurements service', () => {
       }),
     ]);
     expect((database.getAllSync as jest.Mock).mock.calls[0][0]).toContain('BETWEEN ? AND ?');
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'measurements.list',
+        coalesce: true,
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
   });
 
   it('accepts the six-month period for body measurement lists', () => {
@@ -165,6 +179,21 @@ describe('measurements service', () => {
     );
     expect(database.runSync).toHaveBeenCalledWith('DELETE FROM body_measurements WHERE id = ?', 'measurement-1');
     expect(writeAuditLog).toHaveBeenCalledWith('body_measurement', 'measurement-1', 'deleted', {});
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'measurements.save',
+        errorCode: 'save_measurement_failed',
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
+    const diagnosticInputs = JSON.stringify(
+      (runDiagnosticOperation as jest.Mock).mock.calls.map(([input]) => input),
+    );
+    expect(diagnosticInputs).not.toContain('82.5');
+    expect(diagnosticInputs).not.toContain('Medida completa');
+    expect(diagnosticInputs).not.toContain('81.8');
   });
 
   it('supports the all-period listing path and fails when no user is initialized', () => {

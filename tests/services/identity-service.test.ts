@@ -10,6 +10,10 @@ jest.mock('@/src/shared/db/database', () => ({
   writeAuditLog: jest.fn(),
 }));
 
+jest.mock('@/src/shared/diagnostics/service', () => ({
+  runDiagnosticOperation: jest.fn((_input, callback) => callback()),
+}));
+
 import {
   bootstrapIdentity,
   completeOnboarding,
@@ -27,6 +31,7 @@ import {
   writeAuditLog,
 } from '@/src/shared/db/database';
 import { createLocalProfileSettingsInput } from '@/tests/fixtures/factories';
+import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
 
 describe('identity service', () => {
   beforeEach(() => {
@@ -80,6 +85,15 @@ describe('identity service', () => {
     expect(snapshot.preferences).not.toHaveProperty('showRpe');
     expect(snapshot.preferences).not.toHaveProperty('showPreviousValues');
     expect(snapshot.notifications?.reminderDays).toEqual([2, 4, 6]);
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'identity.loadSnapshot',
+        coalesce: true,
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
   });
 
   it('falls back to seconds when the persisted rest timer display format is unknown', () => {
@@ -348,6 +362,18 @@ describe('identity service', () => {
         reminderDays: [1, 3, 5],
       }),
     );
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'identity.saveSettings',
+        errorCode: 'save_identity_settings_failed',
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(
+      JSON.stringify((runDiagnosticOperation as jest.Mock).mock.calls.map(([input]) => input)),
+    ).not.toContain('Ana Local');
   });
 
   it('persists the selected rest timer display format with local settings', () => {

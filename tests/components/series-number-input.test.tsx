@@ -36,7 +36,6 @@ describe('SeriesNumberInput', () => {
     const screen = renderScreen(
       <SeriesNumberInput
         accessibilityLabel="Kg da série 2"
-        diagnosticScreen="workout-live"
         onFocus={onFocus}
         placeholder="-"
         testID="input-series-weight"
@@ -52,19 +51,7 @@ describe('SeriesNumberInput', () => {
 
     expect(screen.getByText('-')).toBeTruthy();
     expect(onFocus).not.toHaveBeenCalled();
-    expect(getDiagnosticEvents()).toEqual([
-      expect.objectContaining({
-        type: 'numeric_input_touch_start',
-        screen: 'workout-live',
-        fieldId: 'input-series-weight',
-      }),
-      expect.objectContaining({
-        type: 'numeric_input_touch_move_threshold',
-        screen: 'workout-live',
-        fieldId: 'input-series-weight',
-        deltaY: 28,
-      }),
-    ]);
+    expect(getDiagnosticEvents()).toEqual([]);
   });
 
   it('centers empty and filled display values without letting text width shift the cell', () => {
@@ -82,7 +69,6 @@ describe('SeriesNumberInput', () => {
     const emptyScreen = renderScreen(
       <SeriesNumberInput
         accessibilityLabel="Kg da série 2"
-        diagnosticScreen="workout-live"
         placeholder="-"
         style={fixedCellStyle}
         testID="input-series-weight-empty"
@@ -115,7 +101,6 @@ describe('SeriesNumberInput', () => {
     const filledScreen = renderScreen(
       <SeriesNumberInput
         accessibilityLabel="Kg da série 2"
-        diagnosticScreen="workout-live"
         placeholder="-"
         style={fixedCellStyle}
         testID="input-series-weight-filled"
@@ -137,7 +122,6 @@ describe('SeriesNumberInput', () => {
     const screen = renderScreen(
       <SeriesNumberInput
         accessibilityLabel="Kg da série 2"
-        diagnosticScreen="workout-live"
         onChangeText={onChangeText}
         placeholder="-"
         testID="input-series-weight"
@@ -169,7 +153,6 @@ describe('SeriesNumberInput', () => {
     const screen = renderScreen(
       <SeriesNumberInput
         accessibilityLabel="Kg da série 2"
-        diagnosticScreen="workout-live"
         placeholder="-"
         style={fixedCellStyle}
         testID="input-series-weight"
@@ -216,7 +199,6 @@ describe('SeriesNumberInput', () => {
       <SeriesNumberInput
         accessibilityLabel="Kg da série 2"
         defaultValue=""
-        diagnosticScreen="history-edit"
         onEndEditing={onEndEditing}
         placeholder="-"
         testID="input-series-weight"
@@ -253,7 +235,6 @@ describe('SeriesNumberInput', () => {
       <MeasuredFocusProvider controller={controller}>
         <SeriesNumberInput
           accessibilityLabel="Kg da série 2"
-          diagnosticScreen="workout-live"
           measuredFocusId="live-set-set-2-weight"
           onBlur={onBlur}
           onFocus={onFocus}

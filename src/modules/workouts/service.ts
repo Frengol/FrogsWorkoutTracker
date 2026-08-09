@@ -1,4 +1,5 @@
 import { database, createEntityBase, writeAuditLog } from '@/src/shared/db/database';
+import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
 import { diffInSeconds, formatDuration, nowIso } from '@/src/shared/utils/date';
 import { formatDistance, formatWeight } from '@/src/shared/utils/format';
 import {
@@ -21,6 +22,7 @@ import { formatWorkoutPreviousValues, isCardioExercise } from '@/src/modules/wor
 import {
   countRoutineTargetSets,
   hasRoutineWarmup,
+  inheritLatestCompletedSetTypes,
   normalizeRoutineSetTypes,
   normalizeSetTypeForRoutine,
 } from '@/src/modules/routines/set-types';
@@ -251,14 +253,48 @@ const getLatestPreviousValues = (exerciseId: string): WorkoutPreviousValues | nu
   };
 };
 
+type PreviousSetRow = {
+  type: SetType;
+  reps: number | null;
+  weight_kg: number | null;
+  duration_seconds: number | null;
+  distance_meters: number | null;
+  speed: number | null;
+  elevation: number | null;
+  rpe: number | null;
+};
+
+const mapPreviousSetValues = (set: PreviousSetRow | undefined): WorkoutPreviousValues | null =>
+  set
+    ? {
+        reps: set.reps,
+        weightKg: set.weight_kg,
+        durationSeconds: set.duration_seconds,
+        distanceMeters: set.distance_meters,
+        speed: set.speed,
+        elevation: set.elevation,
+        rpe: set.rpe,
+      }
+    : null;
+
 const getPreviousSetsForExercise = (exerciseId: string) => {
   const previousWorkoutExercise = database.getFirstSync<{ id: string }>(
     `
       SELECT we.id
       FROM workout_exercises we
       JOIN workouts w ON w.id = we.workout_id
-      WHERE we.exercise_id = ? AND w.status = 'completed' AND w.deleted_at IS NULL AND we.deleted_at IS NULL
-      ORDER BY w.started_at DESC
+      WHERE we.exercise_id = ?
+        AND w.status = 'completed'
+        AND w.deleted_at IS NULL
+        AND we.deleted_at IS NULL
+        AND EXISTS (
+          SELECT 1
+          FROM set_entries se
+          WHERE se.workout_exercise_id = we.id
+            AND se.deleted_at IS NULL
+            AND se.is_completed = 1
+        )
+      ORDER BY w.started_at DESC, we.sort_order ASC, we.created_at ASC
       LIMIT 1
     `,
     exerciseId,
@@ -268,20 +304,11 @@ const getPreviousSetsForExercise = (exerciseId: string) => {
     return [];
   }
 
-  return database.getAllSync<{
-    type: SetType;
-    reps: number | null;
-    weight_kg: number | null;
-    duration_seconds: number | null;
-    distance_meters: number | null;
-    speed: number | null;
-    elevation: number | null;
-    rpe: number | null;
-  }>(
+  return database.getAllSync<PreviousSetRow>(
     `
       SELECT type, reps, weight_kg, duration_seconds, distance_meters, speed, elevation, rpe
       FROM set_entries
-      WHERE workout_exercise_id = ? AND deleted_at IS NULL
+      WHERE workout_exercise_id = ? AND deleted_at IS NULL AND is_completed = 1
       ORDER BY set_index ASC
     `,
     previousWorkoutExercise.id,
@@ -602,13 +629,36 @@ const upsertRecord = ({
   return { recordType, metric, value };
 };
 
-export const getActiveWorkout = () =>
-  database.getFirstSync<{
-    id: string;
-    title: string;
-    started_at: string;
-    status: string;
-  }>(
+export type ActiveWorkout = {
+  id: string;
+  title: string;
+  started_at: string;
+  status: Extract<WorkoutStatus, 'draft' | 'in_progress'>;
+};
+
+export type StartWorkoutOptions = {
+  replaceActive?: boolean;
+};
+
+const listActiveWorkoutsInternal = () =>
+  database.getAllSync<ActiveWorkout>(
+    `
+      SELECT id, title, started_at, status
+      FROM workouts
+      WHERE status IN ('draft', 'in_progress') AND deleted_at IS NULL
+      ORDER BY started_at DESC
+    `,
+  );
+
+export const listActiveWorkouts = () =>
+  runDiagnosticOperation(
+    { scope: 'service', operation: 'workouts.listActive', coalesce: true },
+    listActiveWorkoutsInternal,
+    (workouts) => ({ resultCount: workouts.length }),
+  );
+
+const getActiveWorkoutInternal = () =>
+  database.getFirstSync<ActiveWorkout>(
     `
       SELECT id, title, started_at, status
       FROM workouts
@@ -618,12 +668,37 @@ export const getActiveWorkout = () =>
     `,
   );
 
-export const startEmptyWorkout = () => {
-  const existing = getActiveWorkout();
-  if (existing?.id) {
-    return existing.id;
+export const getActiveWorkout = () =>
+  runDiagnosticOperation(
+    { scope: 'service', operation: 'workouts.getActive', coalesce: true },
+    getActiveWorkoutInternal,
+    (workout) => ({ found: Boolean(workout) }),
+  );
+
+const discardWorkoutRecords = (workoutId: string) => {
+  database.runSync('UPDATE workouts SET status = ?, updated_at = ? WHERE id = ?', 'discarded', nowIso(), workoutId);
+  database.runSync('DELETE FROM workout_draft_snapshots WHERE workout_id = ?', workoutId);
+};
+
+const replaceActiveWorkouts = <Result>(activeWorkouts: ActiveWorkout[], createReplacement: () => Result) => {
+  if (activeWorkouts.length === 0) {
+    return createReplacement();
   }
 
+  database.execSync('BEGIN');
+
+  try {
+    activeWorkouts.forEach((workout) => discardWorkoutRecords(workout.id));
+    const result = createReplacement();
+    database.execSync('COMMIT');
+    return result;
+  } catch (error) {
+    database.execSync('ROLLBACK');
+    throw error;
+  }
+};
+
+const createEmptyWorkout = () => {
   const base = createEntityBase();
   database.runSync(
     `
@@ -660,12 +735,32 @@ export const startEmptyWorkout = () => {
   return base.id;
 };
 
-export const startRoutineWorkout = (routineId: string) => {
-  const routine = database.getFirstSync<{ id: string; name: string }>('SELECT id, name FROM routines WHERE id = ?', routineId);
-  if (!routine) {
-    return null;
+const startEmptyWorkoutInternal = (options: StartWorkoutOptions = {}) => {
+  if (!options.replaceActive) {
+    const existing = getActiveWorkout();
+    if (existing?.id) {
+      return existing.id;
+    }
+
+    return createEmptyWorkout();
   }
 
+  return replaceActiveWorkouts(listActiveWorkouts(), createEmptyWorkout);
+};
+
+export const startEmptyWorkout = (options: StartWorkoutOptions = {}) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.startEmpty',
+      errorCode: 'start_empty_workout_failed',
+      detail: { replaceActive: Boolean(options.replaceActive) },
+    },
+    () => startEmptyWorkoutInternal(options),
+    (workoutId) => ({ started: Boolean(workoutId) }),
+  );
+
+const createRoutineWorkout = (routine: { id: string; name: string }) => {
   const base = createEntityBase();
   database.runSync(
     `
@@ -734,22 +829,36 @@ export const startRoutineWorkout = (routineId: string) => {
       WHERE routine_id = ?
       ORDER BY sort_order ASC
     `,
-    routineId,
+    routine.id,
   );
 
   routineExercises.forEach((exercise) => {
     const cardioExercise = isCardioExercise({ muscleGroup: exercise.muscle_group });
+    const routineSetTypes = normalizeRoutineSetTypes({
+      setTypes: exercise.set_type_sequence_json,
+      targetSets: exercise.target_sets,
+      warmupEnabled: exercise.warmup_enabled === 1,
+      isCardio: cardioExercise,
+    });
+    const previousSets = getPreviousSetsForExercise(exercise.exercise_id);
+    const inheritedSetTypes = cardioExercise
+      ? routineSetTypes
+      : inheritLatestCompletedSetTypes({
+          routineSetTypes,
+          latestCompletedSetTypes: previousSets.map((set) => set.type),
+        });
+
     createWorkoutExercise({
       workoutId: base.id,
       exerciseId: exercise.exercise_id,
       sortOrder: exercise.sort_order,
       restSeconds: cardioExercise ? 0 : exercise.rest_seconds,
       note: exercise.note ?? '',
-      previousPerformance: formatPreviousValues(getLatestPreviousValues(exercise.exercise_id)) ?? '',
+      previousPerformance: formatPreviousValues(mapPreviousSetValues(previousSets[0])) ?? '',
       supersetGroup: exercise.superset_group ?? '',
       initialSets: cardioExercise ? 1 : exercise.target_sets,
-      warmupEnabled: cardioExercise ? false : exercise.warmup_enabled === 1,
-      setTypes: exercise.set_type_sequence_json,
+      warmupEnabled: hasRoutineWarmup(inheritedSetTypes),
+      setTypes: inheritedSetTypes,
       isCardio: cardioExercise,
       cardioDefaults: cardioExercise
         ? {
@@ -763,11 +872,42 @@ export const startRoutineWorkout = (routineId: string) => {
   });
 
   upsertDraftSnapshot(base.id);
-  writeAuditLog('workout', base.id, 'started_from_routine', { routineId });
+  writeAuditLog('workout', base.id, 'started_from_routine', { routineId: routine.id });
   return base.id;
 };
 
-export const addExerciseToWorkout = (workoutId: string, exerciseId: string) => {
+const startRoutineWorkoutInternal = (routineId: string, options: StartWorkoutOptions = {}) => {
+  const routine = database.getFirstSync<{ id: string; name: string }>('SELECT id, name FROM routines WHERE id = ?', routineId);
+  if (!routine) {
+    return null;
+  }
+
+  if (!options.replaceActive) {
+    const existing = getActiveWorkout();
+    if (existing?.id) {
+      return existing.id;
+    }
+
+    return createRoutineWorkout(routine);
+  }
+
+  return replaceActiveWorkouts(listActiveWorkouts(), () => createRoutineWorkout(routine));
+};
+
+export const startRoutineWorkout = (routineId: string, options: StartWorkoutOptions = {}) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.startRoutine',
+      entity: { kind: 'routine', id: routineId },
+      errorCode: 'start_routine_workout_failed',
+      detail: { replaceActive: Boolean(options.replaceActive) },
+    },
+    () => startRoutineWorkoutInternal(routineId, options),
+    (workoutId) => ({ started: Boolean(workoutId) }),
+  );
+
+const addExerciseToWorkoutInternal = (workoutId: string, exerciseId: string) => {
   const sortOrder =
     database.getFirstSync<{ max_sort_order: number }>(
       'SELECT COALESCE(MAX(sort_order), -1) as max_sort_order FROM workout_exercises WHERE workout_id = ? AND deleted_at IS NULL',
@@ -790,7 +930,19 @@ export const addExerciseToWorkout = (workoutId: string, exerciseId: string) => {
   return createdId;
 };
 
-export const addSetToWorkoutExercise = (workoutExerciseId: string) => {
+export const addExerciseToWorkout = (workoutId: string, exerciseId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.addExercise',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'add_workout_exercise_failed',
+    },
+    () => addExerciseToWorkoutInternal(workoutId, exerciseId),
+    (createdId) => ({ added: Boolean(createdId) }),
+  );
+
+const addSetToWorkoutExerciseInternal = (workoutExerciseId: string) => {
   const nextIndex =
     database.getFirstSync<{ next_index: number }>(
       'SELECT COALESCE(MAX(set_index), -1) + 1 as next_index FROM set_entries WHERE workout_exercise_id = ? AND deleted_at IS NULL',
@@ -799,7 +951,19 @@ export const addSetToWorkoutExercise = (workoutExerciseId: string) => {
   createSetRecord(workoutExerciseId, nextIndex);
 };
 
-export const removeWorkoutExercise = (workoutExerciseId: string) => {
+export const addSetToWorkoutExercise = (workoutExerciseId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.addSet',
+      entity: { kind: 'workoutExercise', id: workoutExerciseId },
+      errorCode: 'add_workout_set_failed',
+    },
+    () => addSetToWorkoutExerciseInternal(workoutExerciseId),
+    () => ({ added: true }),
+  );
+
+const removeWorkoutExerciseInternal = (workoutExerciseId: string) => {
   const workoutExercise = database.getFirstSync<{
     workout_id: string;
     exercise_id: string;
@@ -855,7 +1019,19 @@ export const removeWorkoutExercise = (workoutExerciseId: string) => {
   return true;
 };
 
-export const reorderWorkoutExercises = (workoutId: string, orderedWorkoutExerciseIds: string[]) => {
+export const removeWorkoutExercise = (workoutExerciseId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.removeExercise',
+      entity: { kind: 'workoutExercise', id: workoutExerciseId },
+      errorCode: 'remove_workout_exercise_failed',
+    },
+    () => removeWorkoutExerciseInternal(workoutExerciseId),
+    (removed) => ({ removed }),
+  );
+
+const reorderWorkoutExercisesInternal = (workoutId: string, orderedWorkoutExerciseIds: string[]) => {
   database.execSync('BEGIN');
 
   try {
@@ -881,7 +1057,20 @@ export const reorderWorkoutExercises = (workoutId: string, orderedWorkoutExercis
   });
 };
 
-export const replaceWorkoutExerciseExercise = (workoutExerciseId: string, nextExerciseId: string) => {
+export const reorderWorkoutExercises = (workoutId: string, orderedWorkoutExerciseIds: string[]) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.reorderExercises',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'reorder_workout_exercises_failed',
+      detail: { itemCount: orderedWorkoutExerciseIds.length },
+    },
+    () => reorderWorkoutExercisesInternal(workoutId, orderedWorkoutExerciseIds),
+    () => ({ reordered: true }),
+  );
+
+const replaceWorkoutExerciseExerciseInternal = (workoutExerciseId: string, nextExerciseId: string) => {
   const workoutExercise = database.getFirstSync<{
     workout_id: string;
     exercise_id: string;
@@ -949,7 +1138,19 @@ export const replaceWorkoutExerciseExercise = (workoutExerciseId: string, nextEx
   return true;
 };
 
-export const removeSetFromWorkoutExercise = (setId: string) => {
+export const replaceWorkoutExerciseExercise = (workoutExerciseId: string, nextExerciseId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.replaceExercise',
+      entity: { kind: 'workoutExercise', id: workoutExerciseId },
+      errorCode: 'replace_workout_exercise_failed',
+    },
+    () => replaceWorkoutExerciseExerciseInternal(workoutExerciseId, nextExerciseId),
+    (replaced) => ({ replaced }),
+  );
+
+const removeSetFromWorkoutExerciseInternal = (setId: string) => {
   const setContext = database.getFirstSync<{
     workout_id: string;
     workout_exercise_id: string;
@@ -986,6 +1187,18 @@ export const removeSetFromWorkoutExercise = (setId: string) => {
   });
   return true;
 };
+
+export const removeSetFromWorkoutExercise = (setId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.removeSet',
+      entity: { kind: 'set', id: setId },
+      errorCode: 'remove_workout_set_failed',
+    },
+    () => removeSetFromWorkoutExerciseInternal(setId),
+    (removed) => ({ removed }),
+  );
 
 const liveSetEntryFields = [
   'reps',
@@ -1035,7 +1248,7 @@ const touchDraftSnapshotForWorkout = (workoutId: string) => {
   database.runSync('UPDATE workout_draft_snapshots SET updated_at = ? WHERE workout_id = ?', nowIso(), workoutId);
 };
 
-export const updateSetEntryFields = ({
+const updateSetEntryFieldsInternal = ({
   setId,
   values,
 }: {
@@ -1073,6 +1286,25 @@ export const updateSetEntryFields = ({
   return true;
 };
 
+export const updateSetEntryFields = ({
+  setId,
+  values,
+}: {
+  setId: string;
+  values: Partial<Record<LiveSetEntryField, number | string | null>>;
+}) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.updateSetFields',
+      entity: { kind: 'set', id: setId },
+      errorCode: 'update_workout_set_failed',
+      detail: { fieldCount: Object.keys(values).length },
+    },
+    () => updateSetEntryFieldsInternal({ setId, values }),
+    (updated) => ({ updated }),
+  );
+
 export const updateSetEntry = ({
   setId,
   field,
@@ -1083,7 +1315,7 @@ export const updateSetEntry = ({
   value: number | string | null;
 }) => updateSetEntryFields({ setId, values: { [field]: value } });
 
-export const applyPreviousValuesToSet = (setId: string) => {
+const applyPreviousValuesToSetInternal = (setId: string) => {
   const workoutExercise = database.getFirstSync<{
     exercise_id: string;
     workout_id: string;
@@ -1171,7 +1403,19 @@ export const applyPreviousValuesToSet = (setId: string) => {
   return true;
 };
 
-export const completeSetEntry = (setId: string) => {
+export const applyPreviousValuesToSet = (setId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.applyPreviousSet',
+      entity: { kind: 'set', id: setId },
+      errorCode: 'apply_previous_set_failed',
+    },
+    () => applyPreviousValuesToSetInternal(setId),
+    (applied) => ({ applied }),
+  );
+
+const completeSetEntryInternal = (setId: string) => {
   const setEntry = database.getFirstSync<{
     id: string;
     workout_exercise_id: string;
@@ -1262,7 +1506,19 @@ export const completeSetEntry = (setId: string) => {
   };
 };
 
-export const undoCompleteSetEntry = (setId: string) => {
+export const completeSetEntry = (setId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.completeSet',
+      entity: { kind: 'set', id: setId },
+      errorCode: 'complete_set_failed',
+    },
+    () => completeSetEntryInternal(setId),
+    (result) => ({ hasPr: Boolean(result.prMessage) }),
+  );
+
+const undoCompleteSetEntryInternal = (setId: string) => {
   const setContext = database.getFirstSync<{
     workout_id: string;
     is_completed: number;
@@ -1303,7 +1559,19 @@ export const undoCompleteSetEntry = (setId: string) => {
   return true;
 };
 
-export const updateWorkoutExerciseNote = (workoutExerciseId: string, note: string) => {
+export const undoCompleteSetEntry = (setId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.undoCompleteSet',
+      entity: { kind: 'set', id: setId },
+      errorCode: 'undo_complete_set_failed',
+    },
+    () => undoCompleteSetEntryInternal(setId),
+    (undone) => ({ undone }),
+  );
+
+const updateWorkoutExerciseNoteInternal = (workoutExerciseId: string, note: string) => {
   database.execSync('BEGIN');
 
   try {
@@ -1316,7 +1584,20 @@ export const updateWorkoutExerciseNote = (workoutExerciseId: string, note: strin
   }
 };
 
-export const updateWorkoutNote = (workoutId: string, note: string) => {
+export const updateWorkoutExerciseNote = (workoutExerciseId: string, note: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.updateExerciseNote',
+      entity: { kind: 'workoutExercise', id: workoutExerciseId },
+      errorCode: 'update_workout_exercise_note_failed',
+      detail: { hasContent: note.trim().length > 0 },
+    },
+    () => updateWorkoutExerciseNoteInternal(workoutExerciseId, note),
+    () => ({ updated: true }),
+  );
+
+const updateWorkoutNoteInternal = (workoutId: string, note: string) => {
   database.execSync('BEGIN');
 
   try {
@@ -1329,7 +1610,20 @@ export const updateWorkoutNote = (workoutId: string, note: string) => {
   }
 };
 
-export const listWorkoutPrs = (workoutId: string) =>
+export const updateWorkoutNote = (workoutId: string, note: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.updateNote',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'update_workout_note_failed',
+      detail: { hasContent: note.trim().length > 0 },
+    },
+    () => updateWorkoutNoteInternal(workoutId, note),
+    () => ({ updated: true }),
+  );
+
+const listWorkoutPrsInternal = (workoutId: string) =>
   database.getAllSync<{
     id: string;
     created_at: string;
@@ -1379,7 +1673,20 @@ export const listWorkoutPrs = (workoutId: string) =>
     exerciseName: row.exercise_name,
   }));
 
-export const getWorkoutLiveModel = (workoutId: string): WorkoutLiveModel | null => {
+export const listWorkoutPrs = (workoutId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.listPrs',
+      entity: { kind: 'workout', id: workoutId },
+      coalesce: true,
+      errorCode: 'list_workout_prs_failed',
+    },
+    () => listWorkoutPrsInternal(workoutId),
+    (records) => ({ resultCount: records.length }),
+  );
+
+const getWorkoutLiveModelInternal = (workoutId: string): WorkoutLiveModel | null => {
   const workout = database.getFirstSync<any>('SELECT * FROM workouts WHERE id = ? AND deleted_at IS NULL', workoutId);
   if (!workout) {
     return null;
@@ -1538,6 +1845,22 @@ export const getWorkoutLiveModel = (workoutId: string): WorkoutLiveModel | null 
   };
 };
 
+export const getWorkoutLiveModel = (workoutId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.loadLiveModel',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'load_live_workout_failed',
+      coalesce: true,
+    },
+    () => getWorkoutLiveModelInternal(workoutId),
+    (model) => ({
+      exerciseCount: model?.exercises.length ?? 0,
+      found: Boolean(model),
+    }),
+  );
+
 const buildTargetRepsLabel = (sets: WorkoutLiveModel['exercises'][number]['sets']) => {
   const repValues = sets
     .filter((set) => set.type !== 'warmup' && typeof set.reps === 'number' && Number.isFinite(set.reps))
@@ -1645,7 +1968,7 @@ const buildRoutineComposerInputFromQuickWorkout = (model: WorkoutLiveModel, rout
     folderName: '',
   });
 
-export const getRoutineUpdateSuggestionForWorkout = (workoutId: string): RoutineUpdateSuggestion | null => {
+const getRoutineUpdateSuggestionForWorkoutInternal = (workoutId: string): RoutineUpdateSuggestion | null => {
   const model = getWorkoutLiveModel(workoutId);
   if (!model || model.workout.source !== 'routine' || !model.workout.routineId) {
     return null;
@@ -1668,7 +1991,20 @@ export const getRoutineUpdateSuggestionForWorkout = (workoutId: string): Routine
   };
 };
 
-export const updateRoutineFromWorkout = (workoutId: string) => {
+export const getRoutineUpdateSuggestionForWorkout = (workoutId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.getRoutineUpdateSuggestion',
+      entity: { kind: 'workout', id: workoutId },
+      coalesce: true,
+      errorCode: 'get_routine_update_suggestion_failed',
+    },
+    () => getRoutineUpdateSuggestionForWorkoutInternal(workoutId),
+    (suggestion) => ({ found: Boolean(suggestion), changedCount: suggestion?.changedExercisesCount ?? 0 }),
+  );
+
+const updateRoutineFromWorkoutInternal = (workoutId: string) => {
   const model = getWorkoutLiveModel(workoutId);
   if (!model || model.workout.source !== 'routine' || !model.workout.routineId) {
     return null;
@@ -1701,7 +2037,19 @@ export const updateRoutineFromWorkout = (workoutId: string) => {
   return routineId;
 };
 
-export const saveQuickWorkoutAsRoutine = (workoutId: string, routineName: string) => {
+export const updateRoutineFromWorkout = (workoutId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.updateRoutine',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'update_routine_from_workout_failed',
+    },
+    () => updateRoutineFromWorkoutInternal(workoutId),
+    (routineId) => ({ updated: Boolean(routineId) }),
+  );
+
+const saveQuickWorkoutAsRoutineInternal = (workoutId: string, routineName: string) => {
   const trimmedName = routineName.trim();
   if (!trimmedName) {
     throw new Error('Informe um nome para salvar o treino.');
@@ -1725,6 +2073,18 @@ export const saveQuickWorkoutAsRoutine = (workoutId: string, routineName: string
 
   return routineId;
 };
+
+export const saveQuickWorkoutAsRoutine = (workoutId: string, routineName: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.saveAsRoutine',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'save_workout_as_routine_failed',
+    },
+    () => saveQuickWorkoutAsRoutineInternal(workoutId, routineName),
+    (routineId) => ({ saved: Boolean(routineId) }),
+  );
 
 const insertPrRecord = ({
   exerciseId,
@@ -1906,7 +2266,7 @@ const rebuildExerciseHistorySnapshots = () => {
   });
 };
 
-export const rebuildCompletedWorkoutDerivedData = () => {
+const rebuildCompletedWorkoutDerivedDataInternal = () => {
   database.execSync('BEGIN');
 
   try {
@@ -1922,6 +2282,17 @@ export const rebuildCompletedWorkoutDerivedData = () => {
 
   refreshAnalyticsCaches();
 };
+
+export const rebuildCompletedWorkoutDerivedData = () =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.rebuildDerivedData',
+      errorCode: 'rebuild_workout_derived_data_failed',
+    },
+    rebuildCompletedWorkoutDerivedDataInternal,
+    () => ({ rebuilt: true }),
+  );
 
 const buildWorkoutTotalsFromDraft = (draft: CompletedWorkoutEditDraft) =>
   draft.exercises.reduce(
@@ -1980,7 +2351,7 @@ const buildCompletedWorkoutHistoryMeta = (draft: CompletedWorkoutEditDraft) => {
   });
 };
 
-export const listCompletedWorkoutHistoryIds = ({
+const listCompletedWorkoutHistoryIdsInternal = ({
   dateFrom,
   dateTo,
 }: {
@@ -2010,7 +2381,25 @@ export const listCompletedWorkoutHistoryIds = ({
     .map((row) => row.id);
 };
 
-export const listCompletedWorkoutsHistory = ({
+export const listCompletedWorkoutHistoryIds = (
+  options: {
+    dateFrom?: string | null;
+    dateTo?: string | null;
+  } = {},
+) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.listHistoryIds',
+      coalesce: true,
+      errorCode: 'list_workout_history_ids_failed',
+      detail: { filtered: Boolean(options.dateFrom && options.dateTo) },
+    },
+    () => listCompletedWorkoutHistoryIdsInternal(options),
+    (ids) => ({ resultCount: ids.length }),
+  );
+
+const listCompletedWorkoutsHistoryInternal = ({
   limit,
   offset,
   dateFrom,
@@ -2118,7 +2507,25 @@ export const listCompletedWorkoutsHistory = ({
   }));
 };
 
-export const getCompletedWorkoutEditDraft = (workoutId: string): CompletedWorkoutEditDraft | null => {
+export const listCompletedWorkoutsHistory = (options: {
+  limit: number;
+  offset: number;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+}) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.listHistory',
+      coalesce: true,
+      errorCode: 'list_workout_history_failed',
+      detail: { filtered: Boolean(options.dateFrom && options.dateTo) },
+    },
+    () => listCompletedWorkoutsHistoryInternal(options),
+    (workouts) => ({ resultCount: workouts.length }),
+  );
+
+const getCompletedWorkoutEditDraftInternal = (workoutId: string): CompletedWorkoutEditDraft | null => {
   const model = getWorkoutLiveModel(workoutId);
   if (!model || model.workout.status !== 'completed' || model.workout.deletedAt) {
     return null;
@@ -2127,7 +2534,20 @@ export const getCompletedWorkoutEditDraft = (workoutId: string): CompletedWorkou
   return model;
 };
 
-export const deleteCompletedWorkoutHistory = (workoutId: string) => {
+export const getCompletedWorkoutEditDraft = (workoutId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.getHistoryEditDraft',
+      entity: { kind: 'workout', id: workoutId },
+      coalesce: true,
+      errorCode: 'get_workout_history_edit_draft_failed',
+    },
+    () => getCompletedWorkoutEditDraftInternal(workoutId),
+    (draft) => ({ found: Boolean(draft), exerciseCount: draft?.exercises.length ?? 0 }),
+  );
+
+const deleteCompletedWorkoutHistoryInternal = (workoutId: string) => {
   const workout = database.getFirstSync<{ id: string }>(
     `
       SELECT id
@@ -2195,7 +2615,19 @@ export const deleteCompletedWorkoutHistory = (workoutId: string) => {
   return true;
 };
 
-export const updateCompletedWorkoutSessionMeta = (
+export const deleteCompletedWorkoutHistory = (workoutId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.deleteHistory',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'delete_workout_history_failed',
+    },
+    () => deleteCompletedWorkoutHistoryInternal(workoutId),
+    (deleted) => ({ deleted }),
+  );
+
+const updateCompletedWorkoutSessionMetaInternal = (
   workoutId: string,
   nextMeta: {
     title: string;
@@ -2294,7 +2726,26 @@ export const updateCompletedWorkoutSessionMeta = (
   return getWorkoutLiveModel(workoutId);
 };
 
-export const saveCompletedWorkoutHistoryEdit = (workoutId: string, draft: CompletedWorkoutEditDraft) => {
+export const updateCompletedWorkoutSessionMeta = (
+  workoutId: string,
+  nextMeta: {
+    title: string;
+    startedAt?: string;
+    durationSeconds: number;
+  },
+) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.updateHistoryMeta',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'update_workout_history_meta_failed',
+    },
+    () => updateCompletedWorkoutSessionMetaInternal(workoutId, nextMeta),
+    (model) => ({ updated: Boolean(model) }),
+  );
+
+const saveCompletedWorkoutHistoryEditInternal = (workoutId: string, draft: CompletedWorkoutEditDraft) => {
   const workout = database.getFirstSync<{
     id: string;
     status: WorkoutStatus;
@@ -2432,7 +2883,20 @@ export const saveCompletedWorkoutHistoryEdit = (workoutId: string, draft: Comple
   return true;
 };
 
-export const finishWorkout = (workoutId: string) => {
+export const saveCompletedWorkoutHistoryEdit = (workoutId: string, draft: CompletedWorkoutEditDraft) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.saveHistoryEdit',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'save_workout_history_edit_failed',
+      detail: { exerciseCount: draft.exercises.length },
+    },
+    () => saveCompletedWorkoutHistoryEditInternal(workoutId, draft),
+    (saved) => ({ saved }),
+  );
+
+const finishWorkoutInternal = (workoutId: string) => {
   const previousStatus = recalculateWorkoutAggregates(workoutId, 'completed');
   database.runSync('DELETE FROM workout_draft_snapshots WHERE workout_id = ?', workoutId);
   if (previousStatus) {
@@ -2444,7 +2908,30 @@ export const finishWorkout = (workoutId: string) => {
   writeAuditLog('workout', workoutId, 'finished', {});
 };
 
-export const discardWorkout = (workoutId: string) => {
-  database.runSync('UPDATE workouts SET status = ?, updated_at = ? WHERE id = ?', 'discarded', nowIso(), workoutId);
-  database.runSync('DELETE FROM workout_draft_snapshots WHERE workout_id = ?', workoutId);
+export const finishWorkout = (workoutId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.finish',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'finish_workout_failed',
+    },
+    () => finishWorkoutInternal(workoutId),
+    () => ({ completed: true }),
+  );
+
+const discardWorkoutInternal = (workoutId: string) => {
+  discardWorkoutRecords(workoutId);
 };
+
+export const discardWorkout = (workoutId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.discard',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'discard_workout_failed',
+    },
+    () => discardWorkoutInternal(workoutId),
+    () => ({ discarded: true }),
+  );

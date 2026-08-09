@@ -2,9 +2,11 @@ import { exerciseCatalog, workoutLibrary } from '@/src/shared/content/library-co
 
 describe('library content', () => {
   it('loads the exercise catalog in PT-BR with stable slugs', () => {
-    expect(exerciseCatalog.length).toBeGreaterThanOrEqual(250);
+    expect(exerciseCatalog).toHaveLength(302);
     expect(exerciseCatalog.every((entry) => entry.name.trim().length > 0)).toBe(true);
     expect(exerciseCatalog.every((entry) => entry.slug.trim().length > 0)).toBe(true);
+    expect(new Set(exerciseCatalog.map((entry) => entry.slug)).size).toBe(302);
+    expect(exerciseCatalog.some((entry) => entry.slug.startsWith('custom-'))).toBe(false);
   });
 
   it('only references existing exercise slugs inside built-in workouts', () => {
@@ -89,9 +91,9 @@ describe('library content', () => {
       equipment: 'machine',
       modality: 'strength',
     });
-    expect(exerciseBySlug.get('machine-high-row')).toMatchObject({
-      name: 'Remada alta na máquina',
-      aliases: ['Machine High Row', 'High Row Machine', 'Seated High Row Machine'],
+    expect(exerciseBySlug.get('machine-row')).toMatchObject({
+      name: 'Remada na máquina',
+      aliases: expect.arrayContaining(['Machine Row', 'Seated Machine Row']),
       muscleGroup: 'back',
       secondaryMuscles: ['biceps'],
       equipment: 'machine',
@@ -104,6 +106,43 @@ describe('library content', () => {
       secondaryMuscles: ['biceps'],
       equipment: 'machine',
       modality: 'strength',
+    });
+    expect(exerciseBySlug.get('single-arm-plate-loaded-row')).toMatchObject({
+      name: 'Remada serrote articulada',
+      aliases: ['Single-Arm Plate-Loaded Row', 'Single-Arm Lever Row'],
+      muscleGroup: 'back',
+      secondaryMuscles: ['biceps'],
+      equipment: 'machine',
+      modality: 'strength',
+    });
+  });
+
+  it('keeps corrected display names with legacy names available only as search aliases', () => {
+    const exerciseBySlug = new Map(exerciseCatalog.map((entry) => [entry.slug, entry]));
+
+    expect(exerciseBySlug.get('dumbbell-fly')).toMatchObject({
+      name: 'Crucifixo reto com halteres',
+      aliases: expect.arrayContaining(['Crucifixo com halteres']),
+    });
+    expect(exerciseBySlug.get('dumbbell-romanian-deadlift')).toMatchObject({
+      name: 'Levantamento terra com halteres',
+      aliases: expect.arrayContaining(['Levantamento terra romeno com halteres']),
+    });
+    expect(exerciseBySlug.get('triangle-grip-lat-pulldown')).toMatchObject({
+      name: 'Puxada alta com triângulo',
+      aliases: expect.arrayContaining(['Puxada alta triângulo']),
+    });
+    expect(exerciseBySlug.get('plate-loaded-row')).toMatchObject({
+      name: 'Remada articulada',
+      aliases: expect.arrayContaining(['Remada alta articulada']),
+    });
+    expect(exerciseBySlug.get('underhand-plate-loaded-row')).toMatchObject({
+      name: 'Remada supinada articulada',
+      aliases: expect.arrayContaining(['Remada alta supinada articulada']),
+    });
+    expect(exerciseBySlug.get('machine-row')).toMatchObject({
+      name: 'Remada na máquina',
+      aliases: expect.arrayContaining(['Remada alta na máquina']),
     });
   });
 

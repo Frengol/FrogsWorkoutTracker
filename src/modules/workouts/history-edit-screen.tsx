@@ -332,7 +332,6 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
     viewportHeight,
     keyboardHeight,
     safeAreaBottom: insets.bottom,
-    screenName: 'history-edit',
   });
   const { handleListScrollOffset } = measuredListFocus;
   const exercisePickerKeyboardStyles = getKeyboardAwareBottomSheetStyles({
@@ -1084,8 +1083,6 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                               key={`weight-${set.id}-${set.weightKg ?? 'empty'}`}
                               accessibilityLabel={`Kg da série ${set.seriesLabel}`}
                               defaultValue={set.weightKg != null ? String(set.weightKg) : ''}
-                              diagnosticScreen="history-edit"
-                              diagnosticFieldId={`input-workout-history-edit-weight-${set.id}`}
                               keyboardType="decimal-pad"
                               measuredFocusId={getSetFieldId(set.id, 'weight')}
                               onEndEditing={(event) =>
@@ -1104,8 +1101,6 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                               key={`reps-${set.id}-${set.reps ?? 'empty'}`}
                               accessibilityLabel={`Repetições da série ${set.seriesLabel}`}
                               defaultValue={set.reps != null ? String(set.reps) : ''}
-                              diagnosticScreen="history-edit"
-                              diagnosticFieldId={`input-workout-history-edit-reps-${set.id}`}
                               keyboardType="number-pad"
                               measuredFocusId={getSetFieldId(set.id, 'reps')}
                               onEndEditing={(event) =>

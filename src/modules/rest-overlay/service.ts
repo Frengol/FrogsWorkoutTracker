@@ -1,5 +1,11 @@
 import { EmitterSubscription, NativeEventEmitter, NativeModules, Platform } from 'react-native';
 
+import {
+  recordDiagnosticError,
+  recordDiagnosticEvent,
+  runDiagnosticAsyncOperation,
+  runDiagnosticOperation,
+} from '@/src/shared/diagnostics/service';
 import type { RestTimerDisplayFormat } from '@/src/shared/types/domain';
 
 type RestOverlayPayload = {
@@ -43,88 +49,127 @@ export const isOverlayPermissionGranted = () => {
   }
 
   try {
-    return Boolean(nativeModule.isOverlayPermissionGranted());
-  } catch {
+    const granted = Boolean(nativeModule.isOverlayPermissionGranted());
+    recordDiagnosticEvent({
+      scope: 'service',
+      operation: 'restOverlay.checkPermission',
+      phase: 'state',
+      detail: { granted },
+      coalesce: true,
+    });
+    return granted;
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'restOverlay.checkPermission',
+      code: 'rest_overlay_permission_check_failed',
+      error,
+    });
     return false;
   }
 };
 
-export const openOverlayPermissionSettings = async () => {
-  if (!isRestOverlaySupported() || !nativeModule?.openOverlayPermissionSettings) {
-    return;
-  }
-
-  await nativeModule.openOverlayPermissionSettings();
+const runNativeOverlayOperation = (
+  operation: string,
+  errorCode: string,
+  callback: (() => Promise<void>) | undefined,
+  entity?: { kind: string; id: string },
+) => {
+  const supported = isRestOverlaySupported() && Boolean(callback);
+  return runDiagnosticAsyncOperation(
+    { scope: 'service', operation, entity, errorCode },
+    async () => {
+      if (supported) {
+        await callback?.();
+      }
+    },
+    () => ({ supported }),
+  );
 };
 
-export const openAppDetailsSettings = async () => {
-  if (!isRestOverlaySupported() || !nativeModule?.openAppDetailsSettings) {
-    return;
-  }
+export const openOverlayPermissionSettings = () =>
+  runNativeOverlayOperation(
+    'restOverlay.openPermissionSettings',
+    'rest_overlay_permission_settings_failed',
+    nativeModule?.openOverlayPermissionSettings?.bind(nativeModule),
+  );
 
-  await nativeModule.openAppDetailsSettings();
-};
+export const openAppDetailsSettings = () =>
+  runNativeOverlayOperation(
+    'restOverlay.openAppSettings',
+    'rest_overlay_app_settings_failed',
+    nativeModule?.openAppDetailsSettings?.bind(nativeModule),
+  );
 
-export const showRestOverlay = async (payload: RestOverlayPayload) => {
-  if (!isRestOverlaySupported() || !nativeModule?.showRestOverlay) {
-    return;
-  }
+export const showRestOverlay = (payload: RestOverlayPayload) =>
+  runNativeOverlayOperation(
+    'restOverlay.show',
+    'rest_overlay_show_failed',
+    nativeModule?.showRestOverlay ? () => nativeModule.showRestOverlay!(payload) : undefined,
+    { kind: 'workout', id: payload.workoutId },
+  );
 
-  await nativeModule.showRestOverlay(payload);
-};
+export const updateRestOverlay = (payload: RestOverlayPayload) =>
+  runNativeOverlayOperation(
+    'restOverlay.update',
+    'rest_overlay_update_failed',
+    nativeModule?.updateRestOverlay ? () => nativeModule.updateRestOverlay!(payload) : undefined,
+    { kind: 'workout', id: payload.workoutId },
+  );
 
-export const updateRestOverlay = async (payload: RestOverlayPayload) => {
-  if (!isRestOverlaySupported() || !nativeModule?.updateRestOverlay) {
-    return;
-  }
+export const hideRestOverlay = () =>
+  runNativeOverlayOperation(
+    'restOverlay.hide',
+    'rest_overlay_hide_failed',
+    nativeModule?.hideRestOverlay?.bind(nativeModule),
+  );
 
-  await nativeModule.updateRestOverlay(payload);
-};
+export const startUserPresentListener = () =>
+  runNativeOverlayOperation(
+    'restOverlay.startUserPresentListener',
+    'rest_overlay_start_listener_failed',
+    nativeModule?.startUserPresentListener?.bind(nativeModule),
+  );
 
-export const hideRestOverlay = async () => {
-  if (!isRestOverlaySupported() || !nativeModule?.hideRestOverlay) {
-    return;
-  }
-
-  await nativeModule.hideRestOverlay();
-};
-
-export const startUserPresentListener = async () => {
-  if (!isRestOverlaySupported() || !nativeModule?.startUserPresentListener) {
-    return;
-  }
-
-  await nativeModule.startUserPresentListener();
-};
-
-export const stopUserPresentListener = async () => {
-  if (!isRestOverlaySupported() || !nativeModule?.stopUserPresentListener) {
-    return;
-  }
-
-  await nativeModule.stopUserPresentListener();
-};
+export const stopUserPresentListener = () =>
+  runNativeOverlayOperation(
+    'restOverlay.stopUserPresentListener',
+    'rest_overlay_stop_listener_failed',
+    nativeModule?.stopUserPresentListener?.bind(nativeModule),
+  );
 
 export const addOverlayDismissedListener = (listener: () => void) => {
-  if (!nativeEventEmitter) {
-    return createNoopSubscription();
-  }
-
-  return nativeEventEmitter.addListener('onOverlayDismissed', listener);
+  return runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'restOverlay.listenDismissed',
+      errorCode: 'rest_overlay_dismiss_listener_failed',
+    },
+    () => nativeEventEmitter?.addListener('onOverlayDismissed', listener) ?? createNoopSubscription(),
+    () => ({ supported: Boolean(nativeEventEmitter) }),
+  );
 };
 
 export const addOverlayPressedListener = (listener: (event: RestOverlayPressedEvent) => void) => {
-  if (!nativeEventEmitter) {
-    return createNoopSubscription();
-  }
-
-  return nativeEventEmitter.addListener('onOverlayPressed', listener);
+  return runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'restOverlay.listenPressed',
+      errorCode: 'rest_overlay_pressed_listener_failed',
+    },
+    () => nativeEventEmitter?.addListener('onOverlayPressed', listener) ?? createNoopSubscription(),
+    () => ({ supported: Boolean(nativeEventEmitter) }),
+  );
 };
 
 export const addUserPresentListener = (listener: () => void) => {
-  if (!nativeEventEmitter) {
-    return createNoopSubscription();
-  }
-
-  return nativeEventEmitter.addListener('onUserPresent', listener);
+  return runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'restOverlay.listenUserPresent',
+      errorCode: 'rest_overlay_user_present_listener_failed',
+    },
+    () => nativeEventEmitter?.addListener('onUserPresent', listener) ?? createNoopSubscription(),
+    () => ({ supported: Boolean(nativeEventEmitter) }),
+  );
 };

@@ -108,6 +108,8 @@ jest.mock('expo-router', () => {
 
   const TabsComponent = ({ children }: any) => React.createElement(View, { testID: 'tabs-router' }, children);
   TabsComponent.Screen = () => null;
+  const ErrorBoundary = ({ error }: { error: Error }) =>
+    React.createElement(View, { testID: 'expo-router-error-boundary' }, React.createElement(Text, null, error.message));
 
   return {
     router,
@@ -123,6 +125,7 @@ jest.mock('expo-router', () => {
     Stack: StackComponent,
     Tabs: TabsComponent,
     Link: ({ children }: any) => React.createElement(React.Fragment, null, children),
+    ErrorBoundary,
   };
 });
 
@@ -484,6 +487,10 @@ jest.mock('expo-file-system', () => {
       return files.has(this.uri);
     }
 
+    get size() {
+      return new TextEncoder().encode(files.get(this.uri) ?? '').byteLength;
+    }
+
     create() {
       ensureDirectory(getParentUri(this.uri));
       if (!files.has(this.uri)) {
@@ -491,15 +498,23 @@ jest.mock('expo-file-system', () => {
       }
     }
 
-    write(content: string) {
+    write(content: string | Uint8Array) {
       ensureDirectory(getParentUri(this.uri));
-      files.set(this.uri, String(content));
+      files.set(this.uri, content instanceof Uint8Array ? new TextDecoder().decode(content) : String(content));
       textOverrides.delete(this.uri);
       textFailures.delete(this.uri);
       byteFailures.delete(this.uri);
     }
 
     async text() {
+      const failure = textFailures.get(this.uri);
+      if (failure) {
+        throw failure;
+      }
+      return textOverrides.get(this.uri) ?? files.get(this.uri) ?? '';
+    }
+
+    textSync() {
       const failure = textFailures.get(this.uri);
       if (failure) {
         throw failure;
@@ -536,6 +551,42 @@ jest.mock('expo-file-system', () => {
       textOverrides.delete(this.uri);
       textFailures.delete(this.uri);
       byteFailures.delete(this.uri);
+    }
+
+    open() {
+      if (!files.has(this.uri)) {
+        throw new Error(`Mock file does not exist: ${this.uri}`);
+      }
+
+      const fileUri = this.uri;
+      let offset: number | null = 0;
+      return {
+        get offset() {
+          return offset;
+        },
+        set offset(value: number | null) {
+          offset = value;
+        },
+        get size() {
+          return new TextEncoder().encode(files.get(fileUri) ?? '').byteLength;
+        },
+        writeBytes: (bytes: Uint8Array) => {
+          if (offset === null) {
+            throw new Error('Mock file handle is closed');
+          }
+
+          const existing = new TextEncoder().encode(files.get(fileUri) ?? '');
+          const writeOffset = Math.min(Math.max(0, offset), existing.byteLength);
+          const next = new Uint8Array(Math.max(existing.byteLength, writeOffset + bytes.byteLength));
+          next.set(existing);
+          next.set(bytes, writeOffset);
+          files.set(fileUri, new TextDecoder().decode(next));
+          offset = writeOffset + bytes.byteLength;
+        },
+        close: () => {
+          offset = null;
+        },
+      };
     }
 
     copy(target: { uri: string }) {

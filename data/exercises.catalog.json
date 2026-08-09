@@ -71,10 +71,10 @@
     "instructions": "Trave o abdômen, respire de forma controlada e mantenha a postura estável."
   },
   {
-    "slug": "v-up-hold",
-    "name": "Abdominal em V isométrico",
+    "slug": "v-up",
+    "name": "Abdominal em V",
     "aliases": [
-      "V-Up Hold"
+      "V-Up"
     ],
     "muscleGroup": "core",
     "secondaryMuscles": [
@@ -985,20 +985,6 @@
     "instructions": "Controle a descida, mantenha as escápulas firmes e registre carga e repetições com consistência."
   },
   {
-    "slug": "dumbbell-fly",
-    "name": "Crucifixo com halteres",
-    "aliases": [
-      "Dumbbell Fly"
-    ],
-    "muscleGroup": "chest",
-    "secondaryMuscles": [
-      "shoulders"
-    ],
-    "equipment": "dumbbell",
-    "modality": "strength",
-    "instructions": "Mantenha a amplitude controlada, ombros estáveis e cadência consistente."
-  },
-  {
     "slug": "decline-dumbbell-fly",
     "name": "Crucifixo declinado com halteres",
     "aliases": [
@@ -1086,11 +1072,12 @@
     "instructions": "Controle a amplitude, evite impulsos excessivos e registre carga e repetições com precisão."
   },
   {
-    "slug": "dumbbell-fly-2",
+    "slug": "dumbbell-fly",
     "name": "Crucifixo reto com halteres",
     "aliases": [
       "Dumbbell Fly",
-      "Flat Dumbbell Fly"
+      "Flat Dumbbell Fly",
+      "Crucifixo com halteres"
     ],
     "muscleGroup": "chest",
     "secondaryMuscles": [
@@ -1856,9 +1843,11 @@
   },
   {
     "slug": "dumbbell-romanian-deadlift",
-    "name": "Levantamento terra romeno com halteres",
+    "name": "Levantamento terra com halteres",
     "aliases": [
-      "Dumbbell Romanian Deadlift"
+      "Dumbbell Romanian Deadlift",
+      "Dumbbell Deadlift",
+      "Levantamento terra romeno com halteres"
     ],
     "muscleGroup": "back",
     "secondaryMuscles": [
@@ -1867,7 +1856,7 @@
     ],
     "equipment": "dumbbell",
     "modality": "strength",
-    "instructions": "Controle a fase excêntrica, mantenha quadril estável e registre carga e repetições."
+    "instructions": "Controle a fase excêntrica, mantenha o quadril estável e registre carga e repetições."
   },
   {
     "slug": "deadlift",
@@ -2347,6 +2336,22 @@
     "instructions": "Mantenha a coluna estável, puxe com controle e registre a melhor série sem perder a postura."
   },
   {
+    "slug": "triangle-grip-lat-pulldown",
+    "name": "Puxada alta com triângulo",
+    "aliases": [
+      "Triangle-Grip Lat Pulldown",
+      "V-Grip Lat Pulldown",
+      "Puxada alta triângulo"
+    ],
+    "muscleGroup": "back",
+    "secondaryMuscles": [
+      "biceps"
+    ],
+    "equipment": "cable",
+    "modality": "strength",
+    "instructions": "Mantenha o peito elevado, conduza os cotovelos para baixo e controle o retorno sem balançar."
+  },
+  {
     "slug": "underhand-lat-pulldown",
     "name": "Puxada alta supinada",
     "aliases": [
@@ -2390,18 +2395,19 @@
     "instructions": "Estabilize o tronco, conduza o movimento pelo quadril e registre carga e repetições."
   },
   {
-    "slug": "plate-loaded-high-row",
-    "name": "Remada alta articulada",
+    "slug": "barbell-upright-row",
+    "name": "Remada alta com barra",
     "aliases": [
-      "Plate-Loaded High Row"
+      "Barbell Upright Row",
+      "Wide-Grip Upright Row"
     ],
-    "muscleGroup": "back",
+    "muscleGroup": "shoulders",
     "secondaryMuscles": [
-      "biceps"
+      "back"
     ],
-    "equipment": "machine",
+    "equipment": "barbell",
     "modality": "strength",
-    "instructions": "Mantenha a coluna estável, puxe com controle e registre a melhor série sem perder a postura."
+    "instructions": "Eleve os cotovelos com controle, mantenha a barra próxima ao corpo e evite encolher os ombros."
   },
   {
     "slug": "cable-high-row",
@@ -2416,20 +2422,6 @@
     "equipment": "cable",
     "modality": "strength",
     "instructions": "Baixe a barra com controle, estabilize o tronco e finalize cada repetição sem balanço."
-  },
-  {
-    "slug": "underhand-plate-loaded-high-row",
-    "name": "Remada alta supinada articulada",
-    "aliases": [
-      "Underhand Plate-Loaded High Row"
-    ],
-    "muscleGroup": "back",
-    "secondaryMuscles": [
-      "biceps"
-    ],
-    "equipment": "machine",
-    "modality": "strength",
-    "instructions": "Mantenha a coluna estável, puxe com controle e registre a melhor série sem perder a postura."
   },
   {
     "slug": "chest-supported-dumbbell-row",
@@ -2868,20 +2860,6 @@
       "forearms"
     ],
     "equipment": "barbell",
-    "modality": "strength",
-    "instructions": "Mantenha os cotovelos estáveis, controle a descida e registre a melhor série com amplitude limpa."
-  },
-  {
-    "slug": "ez-bar-curl-2",
-    "name": "Rosca direta na barra W (EZ)",
-    "aliases": [
-      "EZ Bar Curl"
-    ],
-    "muscleGroup": "biceps",
-    "secondaryMuscles": [
-      "forearms"
-    ],
-    "equipment": "ez_bar",
     "modality": "strength",
     "instructions": "Mantenha os cotovelos estáveis, controle a descida e registre a melhor série com amplitude limpa."
   },
@@ -4074,12 +4052,12 @@
     "instructions": "Mantenha a coluna estável, puxe com controle e registre a melhor série sem perder a postura."
   },
   {
-    "slug": "machine-high-row",
-    "name": "Remada alta na máquina",
+    "slug": "machine-row",
+    "name": "Remada na máquina",
     "aliases": [
-      "Machine High Row",
-      "High Row Machine",
-      "Seated High Row Machine"
+      "Machine Row",
+      "Seated Machine Row",
+      "Remada alta na máquina"
     ],
     "muscleGroup": "back",
     "secondaryMuscles": [
@@ -4203,5 +4181,127 @@
     "equipment": "smith_machine",
     "modality": "strength",
     "instructions": "Controle a descida, mantenha as escápulas firmes e registre carga e repetições com consistência."
+  },
+  {
+    "slug": "sit-up",
+    "name": "Abdominal",
+    "aliases": [
+      "Sit-Up",
+      "Sit Ups"
+    ],
+    "muscleGroup": "core",
+    "secondaryMuscles": [
+      "full_body"
+    ],
+    "equipment": "bodyweight",
+    "modality": "strength",
+    "instructions": "Eleve o tronco com o abdômen ativo, mantenha os pés estáveis e controle a descida."
+  },
+  {
+    "slug": "plate-loaded-lying-chest-press",
+    "name": "Supino reto articulado deitado",
+    "aliases": [
+      "Plate-Loaded Lying Chest Press",
+      "Lever Lying Chest Press"
+    ],
+    "muscleGroup": "chest",
+    "secondaryMuscles": [
+      "triceps"
+    ],
+    "equipment": "machine",
+    "modality": "strength",
+    "instructions": "Mantenha as escápulas firmes, controle a descida e empurre as alavancas sem perder a postura."
+  },
+  {
+    "slug": "glute-bridge",
+    "name": "Ponte de glúteos no chão",
+    "aliases": [
+      "Glute Bridge",
+      "Bodyweight Glute Bridge"
+    ],
+    "muscleGroup": "glutes",
+    "secondaryMuscles": [
+      "hamstrings"
+    ],
+    "equipment": "bodyweight",
+    "modality": "strength",
+    "instructions": "Mantenha os pés apoiados, eleve o quadril contraindo os glúteos e controle o retorno ao chão."
+  },
+  {
+    "slug": "plate-loaded-row",
+    "name": "Remada articulada",
+    "aliases": [
+      "Plate-Loaded Row",
+      "Lever Row",
+      "Lever High Row",
+      "Remada alta articulada"
+    ],
+    "muscleGroup": "back",
+    "secondaryMuscles": [
+      "biceps"
+    ],
+    "equipment": "machine",
+    "modality": "strength",
+    "instructions": "Apoie o peito, conduza os cotovelos para trás e controle o retorno das alavancas."
+  },
+  {
+    "slug": "cable-row",
+    "name": "Remada na polia",
+    "aliases": [
+      "Cable Row",
+      "Seated Cable Row"
+    ],
+    "muscleGroup": "back",
+    "secondaryMuscles": [
+      "biceps"
+    ],
+    "equipment": "cable",
+    "modality": "strength",
+    "instructions": "Mantenha o tronco estável, puxe a barra em direção ao corpo e retorne com controle."
+  },
+  {
+    "slug": "underhand-plate-loaded-row",
+    "name": "Remada supinada articulada",
+    "aliases": [
+      "Underhand Plate-Loaded Row",
+      "Underhand Lever Row",
+      "Remada alta supinada articulada"
+    ],
+    "muscleGroup": "back",
+    "secondaryMuscles": [
+      "biceps"
+    ],
+    "equipment": "machine",
+    "modality": "strength",
+    "instructions": "Mantenha o peito apoiado, use a pegada supinada e conduza os cotovelos para trás com controle."
+  },
+  {
+    "slug": "single-arm-plate-loaded-row",
+    "name": "Remada serrote articulada",
+    "aliases": [
+      "Single-Arm Plate-Loaded Row",
+      "Single-Arm Lever Row"
+    ],
+    "muscleGroup": "back",
+    "secondaryMuscles": [
+      "biceps"
+    ],
+    "equipment": "machine",
+    "modality": "strength",
+    "instructions": "Mantenha o tronco estável, puxe uma alavanca por vez em direção ao quadril e controle o retorno sem girar o corpo."
+  },
+  {
+    "slug": "dumbbell-upright-row",
+    "name": "Remada alta com halteres",
+    "aliases": [
+      "Dumbbell Upright Row"
+    ],
+    "muscleGroup": "shoulders",
+    "secondaryMuscles": [
+      "back"
+    ],
+    "equipment": "dumbbell",
+    "modality": "strength",
+    "instructions": "Eleve os cotovelos com controle, mantenha os halteres próximos ao corpo e evite usar impulso."
   }
 ]

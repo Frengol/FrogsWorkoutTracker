@@ -28,7 +28,7 @@ import {
   parseKilometersInputToMeters,
   usesCardioMachineFields,
 } from '@/src/modules/workouts/cardio';
-import { startRoutineWorkout } from '@/src/modules/workouts/service';
+import { useWorkoutStartFlow } from '@/src/modules/workouts/start-workout-flow';
 import {
   formatCardioDurationFromDigits,
   formatWorkoutDurationInput,
@@ -181,6 +181,7 @@ const normalizeNumericInput = (value: string) => value.replace(/\D+/g, '');
 export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
   const navigation = useNavigation();
   const dialog = useAppDialog();
+  const { startRoutine } = useWorkoutStartFlow();
   const details = routineId ? getRoutineDetails(routineId) : null;
 
   const initialExerciseCountRef = useRef(details?.exercises.length ?? 0);
@@ -1004,10 +1005,13 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
           <PrimaryButton
             label="Iniciar este treino"
             onPress={() => {
-              const workoutId = startRoutineWorkout(routineId);
-              if (workoutId) {
-                router.replace(routes.workout.live(workoutId));
-              }
+              startRoutine(routineId)
+                .then((workoutId) => {
+                  if (workoutId) {
+                    router.replace(routes.workout.live(workoutId));
+                  }
+                })
+                .catch(() => undefined);
             }}
             testID="btn-routine-editor-start"
           />

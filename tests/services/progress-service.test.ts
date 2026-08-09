@@ -19,6 +19,10 @@ jest.mock('@/src/modules/identity/service', () => ({
   })),
 }));
 
+jest.mock('@/src/shared/diagnostics/service', () => ({
+  runDiagnosticOperation: jest.fn((_input, callback) => callback()),
+}));
+
 import {
   getBodyProgressSnapshot,
   getMonthlyReport,
@@ -30,6 +34,7 @@ import {
 import { getIdentitySnapshot } from '@/src/modules/identity/service';
 import { listBodyMeasurementsWithContext } from '@/src/modules/measurements/service';
 import { database } from '@/src/shared/db/database';
+import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
 
 describe('progress service', () => {
   beforeEach(() => {
@@ -194,6 +199,16 @@ describe('progress service', () => {
     const body = getBodyProgressSnapshot('30d');
 
     expect(overview.summary.completedWorkouts).toBe(2);
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'progress.loadOverview',
+        coalesce: true,
+        detail: { period: '30d' },
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
     expect(overview.calendarWeeks).toHaveLength(4);
     expect(overview.calendarWeeks[0].days).toHaveLength(7);
     expect(overview.topExercises[0].exerciseName).toBe('Barra fixa');

@@ -68,13 +68,14 @@ describe('ExerciseDetailScreen', () => {
     (startEmptyWorkout as jest.Mock).mockReturnValue('workout-1');
   });
 
-  it('starts a new workout from the exercise detail screen', () => {
+  it('adds to the workout returned by the service without opening the replacement dialog', () => {
     const screen = renderScreen(<ExerciseDetailScreen />);
 
     fireEvent.press(screen.getByTestId('btn-exercise-detail-add-to-workout'));
 
     expect(addExerciseToWorkout).toHaveBeenCalledWith('workout-1', 'exercise-1');
     expect(router.replace).toHaveBeenCalledWith(routes.workout.live('workout-1'));
+    expect(screen.queryByTestId('modal-app-dialog')).toBeNull();
   });
 
   it('adds the exercise to the current live workout when opened from workout context', () => {

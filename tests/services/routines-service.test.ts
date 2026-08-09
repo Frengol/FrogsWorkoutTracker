@@ -17,6 +17,10 @@ jest.mock('@/src/shared/db/database', () => ({
   writeAuditLog: jest.fn(),
 }));
 
+jest.mock('@/src/shared/diagnostics/service', () => ({
+  runDiagnosticOperation: jest.fn((_input, callback) => callback()),
+}));
+
 import {
   deleteRoutine,
   deleteRoutineFolder,
@@ -27,6 +31,7 @@ import {
   saveRoutine,
 } from '@/src/modules/routines/service';
 import { createEntityBase, database, writeAuditLog } from '@/src/shared/db/database';
+import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
 
 describe('routines service', () => {
   beforeEach(() => {
@@ -79,6 +84,15 @@ describe('routines service', () => {
         exercises_count: 4,
       },
     ]);
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'routines.list',
+        coalesce: true,
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
   });
 
   it('deletes a folder while keeping its workouts without a folder', () => {
@@ -290,6 +304,15 @@ describe('routines service', () => {
       name: 'Treino A',
       exercises: 2,
     });
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'routines.save',
+        errorCode: 'save_routine_failed',
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
   });
 
   it('does not create an empty folder when the folder name is only spaces', () => {

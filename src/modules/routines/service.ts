@@ -1,4 +1,5 @@
 import { database, createEntityBase, writeAuditLog } from '@/src/shared/db/database';
+import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
 import { RoutineComposerInput } from '@/src/shared/types/domain';
 import { nowIso } from '@/src/shared/utils/date';
 import {
@@ -50,14 +51,21 @@ const findOrCreateFolder = (folderName: string) => {
   return base.id;
 };
 
-export const listRoutineFolders = () =>
+const listRoutineFoldersInternal = () =>
   database.getAllSync<{
     id: string;
     name: string;
     color_token: string;
   }>('SELECT id, name, color_token FROM routine_folders WHERE deleted_at IS NULL ORDER BY sort_order ASC, name ASC');
 
-export const listRoutines = () =>
+export const listRoutineFolders = () =>
+  runDiagnosticOperation(
+    { scope: 'service', operation: 'routines.listFolders', coalesce: true },
+    listRoutineFoldersInternal,
+    (folders) => ({ resultCount: folders.length }),
+  );
+
+const listRoutinesInternal = () =>
   database.getAllSync<{
     id: string;
     name: string;
@@ -85,7 +93,14 @@ export const listRoutines = () =>
     `,
   );
 
-export const getRoutineDetails = (routineId: string) => {
+export const listRoutines = () =>
+  runDiagnosticOperation(
+    { scope: 'service', operation: 'routines.list', coalesce: true },
+    listRoutinesInternal,
+    (routines) => ({ resultCount: routines.length }),
+  );
+
+const getRoutineDetailsInternal = (routineId: string) => {
   const routine = database.getFirstSync<{
     id: string;
     name: string;
@@ -166,7 +181,23 @@ export const getRoutineDetails = (routineId: string) => {
   };
 };
 
-export const saveRoutine = (input: RoutineComposerInput, routineId?: string) => {
+export const getRoutineDetails = (routineId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'routines.loadDetails',
+      entity: { kind: 'routine', id: routineId },
+      errorCode: 'load_routine_details_failed',
+      coalesce: true,
+    },
+    () => getRoutineDetailsInternal(routineId),
+    (details) => ({
+      exerciseCount: details?.exercises.length ?? 0,
+      found: Boolean(details),
+    }),
+  );
+
+const saveRoutineInternal = (input: RoutineComposerInput, routineId?: string) => {
   const folderId = findOrCreateFolder(input.folderName);
   const timestamp = nowIso();
   const entityBase = createEntityBase();
@@ -267,7 +298,23 @@ export const saveRoutine = (input: RoutineComposerInput, routineId?: string) => 
   return effectiveRoutineId;
 };
 
-export const duplicateRoutine = (routineId: string) => {
+export const saveRoutine = (input: RoutineComposerInput, routineId?: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'routines.save',
+      entity: routineId ? { kind: 'routine', id: routineId } : undefined,
+      errorCode: 'save_routine_failed',
+      detail: {
+        editing: Boolean(routineId),
+        exerciseCount: input.exercises.length,
+      },
+    },
+    () => saveRoutineInternal(input, routineId),
+    () => ({ saved: true }),
+  );
+
+const duplicateRoutineInternal = (routineId: string) => {
   const details = getRoutineDetails(routineId);
   if (!details) {
     return null;
@@ -302,7 +349,19 @@ export const duplicateRoutine = (routineId: string) => {
   );
 };
 
-export const deleteRoutine = (routineId: string) => {
+export const duplicateRoutine = (routineId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'routines.duplicate',
+      entity: { kind: 'routine', id: routineId },
+      errorCode: 'duplicate_routine_failed',
+    },
+    () => duplicateRoutineInternal(routineId),
+    (createdId) => ({ duplicated: Boolean(createdId) }),
+  );
+
+const deleteRoutineInternal = (routineId: string) => {
   const details = getRoutineDetails(routineId);
   if (!details) {
     return false;
@@ -325,7 +384,19 @@ export const deleteRoutine = (routineId: string) => {
   return true;
 };
 
-export const deleteRoutineFolder = (folderId: string, mode: DeleteRoutineFolderMode) => {
+export const deleteRoutine = (routineId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'routines.delete',
+      entity: { kind: 'routine', id: routineId },
+      errorCode: 'delete_routine_failed',
+    },
+    () => deleteRoutineInternal(routineId),
+    (deleted) => ({ deleted }),
+  );
+
+const deleteRoutineFolderInternal = (folderId: string, mode: DeleteRoutineFolderMode) => {
   const folder = database.getFirstSync<{ id: string; name: string }>(
     'SELECT id, name FROM routine_folders WHERE id = ? AND deleted_at IS NULL LIMIT 1',
     folderId,
@@ -397,3 +468,16 @@ export const deleteRoutineFolder = (folderId: string, mode: DeleteRoutineFolderM
 
   return true;
 };
+
+export const deleteRoutineFolder = (folderId: string, mode: DeleteRoutineFolderMode) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'routines.deleteFolder',
+      entity: { kind: 'routineFolder', id: folderId },
+      errorCode: 'delete_routine_folder_failed',
+      detail: { mode },
+    },
+    () => deleteRoutineFolderInternal(folderId, mode),
+    (deleted) => ({ deleted }),
+  );

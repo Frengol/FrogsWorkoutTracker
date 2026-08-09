@@ -13,6 +13,46 @@ export const normalizeSetTypeForRoutine = (type: SetType | RoutineSetType): Rout
   return 'normal';
 };
 
+export const inheritLatestCompletedSetTypes = ({
+  routineSetTypes,
+  latestCompletedSetTypes,
+}: {
+  routineSetTypes: RoutineSetType[];
+  latestCompletedSetTypes: SetType[];
+}): RoutineSetType[] => {
+  if (latestCompletedSetTypes.length === 0) {
+    return [...routineSetTypes];
+  }
+
+  const routineWorkingSetTypes = routineSetTypes.filter((type) => type !== 'warmup');
+  const targetWorkingSetCount = Math.max(1, routineWorkingSetTypes.length);
+  const inheritedSetTypes: RoutineSetType[] = [];
+  let inheritedWorkingSetCount = 0;
+
+  latestCompletedSetTypes.forEach((setType) => {
+    const normalizedSetType = normalizeSetTypeForRoutine(setType);
+
+    if (normalizedSetType === 'warmup') {
+      inheritedSetTypes.push(normalizedSetType);
+      return;
+    }
+
+    if (inheritedWorkingSetCount >= targetWorkingSetCount) {
+      return;
+    }
+
+    inheritedSetTypes.push(normalizedSetType);
+    inheritedWorkingSetCount += 1;
+  });
+
+  while (inheritedWorkingSetCount < targetWorkingSetCount) {
+    inheritedSetTypes.push(routineWorkingSetTypes[inheritedWorkingSetCount] ?? 'normal');
+    inheritedWorkingSetCount += 1;
+  }
+
+  return inheritedSetTypes;
+};
+
 export const parseRoutineSetTypes = (value: unknown): RoutineSetType[] => {
   const parsedValue = typeof value === 'string'
     ? (() => {

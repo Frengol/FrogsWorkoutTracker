@@ -29,6 +29,34 @@ describe('workout live helpers', () => {
     expect(rows.map((row) => row.previousMatchLabel)).toEqual(['20 kg x 10', '60 kg x 8', '65 kg x 6', '70 kg x 5']);
   });
 
+  it('keeps inherited warmups and failure rows aligned with the completed previous values', () => {
+    const rows = buildLiveSetRows(
+      [
+        { id: 'set-a-1', type: 'warmup' },
+        { id: 'set-a-2', type: 'warmup' },
+        { id: 'set-1', type: 'normal' },
+        { id: 'set-f-1', type: 'failure' },
+        { id: 'set-f-2', type: 'failure' },
+      ],
+      [
+        { type: 'warmup', weightKg: 30, reps: 12 },
+        { type: 'warmup', weightKg: 40, reps: 10 },
+        { type: 'normal', weightKg: 73, reps: 8 },
+        { type: 'failure', weightKg: 79.8, reps: 8 },
+        { type: 'failure', weightKg: 86.6, reps: 6 },
+      ],
+    );
+
+    expect(rows.map((row) => row.seriesLabel)).toEqual(['A', 'A', '1', 'F', 'F']);
+    expect(rows.map((row) => row.previousMatchLabel)).toEqual([
+      '30 kg x 12',
+      '40 kg x 10',
+      '73 kg x 8',
+      '79.8 kg x 8',
+      '86.6 kg x 6',
+    ]);
+  });
+
   it('shows placeholder when there is no matching previous set', () => {
     const rows = buildLiveSetRows(
       [{ id: 'set-1', type: 'failure' }],

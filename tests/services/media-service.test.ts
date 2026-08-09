@@ -16,6 +16,11 @@ jest.mock('@/src/shared/db/database', () => ({
   writeAuditLog: jest.fn(),
 }));
 
+jest.mock('@/src/shared/diagnostics/service', () => ({
+  runDiagnosticAsyncOperation: jest.fn((_input, callback) => callback()),
+  runDiagnosticOperation: jest.fn((_input, callback) => callback()),
+}));
+
 import { File } from 'expo-file-system';
 
 import {
@@ -27,6 +32,10 @@ import {
   removeWorkoutMedia,
 } from '@/src/modules/media/service';
 import { database } from '@/src/shared/db/database';
+import {
+  runDiagnosticAsyncOperation,
+  runDiagnosticOperation,
+} from '@/src/shared/diagnostics/service';
 
 describe('media service', () => {
   beforeEach(() => {
@@ -80,6 +89,15 @@ describe('media service', () => {
       900,
       600,
       'image/jpeg',
+    );
+    expect(runDiagnosticAsyncOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'media.pickLibrary',
+        entity: { kind: 'workout', id: 'workout-1' },
+      }),
+      expect.any(Function),
+      expect.any(Function),
     );
   });
 
@@ -286,6 +304,15 @@ describe('media service', () => {
         fileName: 'photo.jpg',
       }),
     ]);
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'media.listWorkout',
+        coalesce: true,
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
     await expect(removeWorkoutMedia('missing-media')).resolves.toBe(false);
   });
 

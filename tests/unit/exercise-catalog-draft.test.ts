@@ -18,6 +18,7 @@ const expectedHeaders = [
   'status',
   'equipmentDetail',
   'reviewNotes',
+  'demoSourceRef',
 ];
 
 const redundantDraftExerciseNames = [
@@ -130,8 +131,7 @@ describe('exercise catalog draft csv', () => {
     const validEquipment = new Set<string>(equipmentOptions);
     const validModalities = new Set<string>(modalityOptions);
 
-    expect(rows.length).toBeGreaterThanOrEqual(250);
-    expect(rows.length).toBeLessThanOrEqual(430);
+    expect(rows).toHaveLength(302);
 
     for (const row of rows) {
       expect(row.slug).toBeTruthy();
@@ -188,6 +188,7 @@ describe('exercise catalog draft csv', () => {
       expect(entry).not.toHaveProperty('status');
       expect(entry).not.toHaveProperty('equipmentDetail');
       expect(entry).not.toHaveProperty('reviewNotes');
+      expect(entry).not.toHaveProperty('demoSourceRef');
     }
 
     for (const row of rows) {
@@ -290,9 +291,9 @@ describe('exercise catalog draft csv', () => {
       equipment: 'machine',
       equipmentDetail: 'Máquina guiada',
     });
-    expect(rowByName.get('Remada alta na máquina')).toMatchObject({
-      slug: 'machine-high-row',
-      aliases: 'Machine High Row|High Row Machine|Seated High Row Machine',
+    expect(rowByName.get('Remada na máquina')).toMatchObject({
+      slug: 'machine-row',
+      aliases: 'Machine Row|Seated Machine Row|Remada alta na máquina',
       equipment: 'machine',
       equipmentDetail: 'Máquina guiada',
     });
@@ -302,6 +303,54 @@ describe('exercise catalog draft csv', () => {
       equipment: 'machine',
       equipmentDetail: 'Máquina guiada',
     });
+  });
+
+  it('uses only the canonical replacements for the retired exercise slugs', () => {
+    const { rows } = parseDraftCsv(fs.readFileSync(draftPath, 'utf8'));
+    const rowBySlug = new Map(rows.map((row) => [row.slug, row]));
+
+    expect([...rowBySlug.keys()]).not.toEqual(
+      expect.arrayContaining([
+        'v-up-hold',
+        'dumbbell-fly-2',
+        'ez-bar-curl-2',
+        'machine-high-row',
+        'plate-loaded-high-row',
+        'underhand-plate-loaded-high-row',
+      ]),
+    );
+    expect(rowBySlug.get('v-up')?.name).toBe('Abdominal em V');
+    expect(rowBySlug.get('dumbbell-fly')?.name).toBe('Crucifixo reto com halteres');
+    expect(rowBySlug.get('ez-bar-curl')?.name).toBe('Rosca com barra W (EZ)');
+    expect(rowBySlug.get('machine-row')?.name).toBe('Remada na máquina');
+    expect(rowBySlug.get('plate-loaded-row')?.name).toBe('Remada articulada');
+    expect(rowBySlug.get('underhand-plate-loaded-row')?.name).toBe('Remada supinada articulada');
+  });
+
+  it('keeps all rejected media references empty and outside the runtime catalog', () => {
+    const { rows } = parseDraftCsv(fs.readFileSync(draftPath, 'utf8'));
+
+    expect(rows.every((row) => row.demoSourceRef === '')).toBe(true);
+  });
+
+  it('completes the nine latest editorial rows with their corrected exercise data', () => {
+    const { rows } = parseDraftCsv(fs.readFileSync(draftPath, 'utf8'));
+    const rowBySlug = new Map(rows.map((row) => [row.slug, row]));
+
+    expect([...rowBySlug.keys()]).toEqual(
+      expect.arrayContaining([
+        'triangle-grip-lat-pulldown',
+        'barbell-upright-row',
+        'sit-up',
+        'plate-loaded-lying-chest-press',
+        'glute-bridge',
+        'plate-loaded-row',
+        'cable-row',
+        'underhand-plate-loaded-row',
+        'dumbbell-upright-row',
+      ]),
+    );
+    expect(rowBySlug.get('dumbbell-romanian-deadlift')?.name).toBe('Levantamento terra com halteres');
   });
 
   it('adds the seven new library exercises with reviewed muscles and equipment', () => {

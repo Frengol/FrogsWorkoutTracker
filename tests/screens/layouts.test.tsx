@@ -8,10 +8,24 @@ jest.mock('@/src/shared/config/rest-overlay-controller', () => ({
   RestOverlayController: () => null,
 }));
 
+jest.mock('@/src/shared/diagnostics/runtime', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+
+  return {
+    DiagnosticRuntimeObserver: () => React.createElement(View, { testID: 'diagnostic-runtime-observer' }),
+  };
+});
+
+jest.mock('@/src/shared/diagnostics/service', () => ({
+  recordDiagnosticError: jest.fn(),
+}));
+
 import { router } from 'expo-router';
 
-import RootLayout from '@/app/_layout';
+import RootLayout, { ErrorBoundary } from '@/app/_layout';
 import TabsLayout from '@/app/(tabs)/_layout';
+import { recordDiagnosticError } from '@/src/shared/diagnostics/service';
 import { routes } from '@/src/shared/navigation/routes';
 import { fireEvent, renderScreen } from '@/tests/utils/render';
 
@@ -29,6 +43,21 @@ describe('App layouts', () => {
     const screen = renderScreen(<RootLayout />);
 
     expect(screen.getByTestId('stack-router')).toBeTruthy();
+    expect(screen.getByTestId('diagnostic-runtime-observer')).toBeTruthy();
+  });
+
+  it('records React route errors while preserving the router retry boundary', () => {
+    const error = new Error('Falha de renderização com conteúdo secreto');
+    const retry = jest.fn();
+    const screen = renderScreen(<ErrorBoundary error={error} retry={retry} />);
+
+    expect(recordDiagnosticError).toHaveBeenCalledWith({
+      scope: 'app',
+      operation: 'app.reactError',
+      code: 'react_render_error',
+      error,
+    });
+    expect(screen.getByTestId('expo-router-error-boundary')).toBeTruthy();
   });
 
   it('renders the tabs layout and routes the floating workout button', () => {

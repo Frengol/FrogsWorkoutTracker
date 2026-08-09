@@ -19,6 +19,11 @@ jest.mock('@/src/modules/data-transfer/service', () => ({
   })),
 }));
 
+jest.mock('@/src/shared/diagnostics/service', () => ({
+  recordDiagnosticError: jest.fn(),
+  recordDiagnosticEvent: jest.fn(),
+}));
+
 import { AppState, AppStateStatus, Text, Pressable } from 'react-native';
 
 import { bootstrapIdentity, getIdentitySnapshot } from '@/src/modules/identity/service';
@@ -29,6 +34,10 @@ import {
   syncWorkoutReminderNotifications,
 } from '@/src/modules/notifications/service';
 import { AppBootstrapProvider, useAppBootstrap } from '@/src/shared/config/app-bootstrap';
+import {
+  recordDiagnosticError,
+  recordDiagnosticEvent,
+} from '@/src/shared/diagnostics/service';
 import { fireEvent, renderScreen, waitFor } from '@/tests/utils/render';
 
 const Consumer = () => {
@@ -70,6 +79,13 @@ describe('AppBootstrapProvider', () => {
         restTimerDisplayFormat: 'minutes_seconds',
       },
     });
+    (initializeLocalNotifications as jest.Mock).mockResolvedValue(undefined);
+    (syncWorkoutReminderNotifications as jest.Mock).mockResolvedValue(0);
+    (syncAutoBackupSnapshotIfEnabled as jest.Mock).mockResolvedValue({
+      enabled: true,
+      lastUpdatedAt: '2026-03-27T10:00:00.000Z',
+      fileSizeBytes: 42,
+    });
   });
 
   it('bootstraps the local app state and registers notifications', async () => {
@@ -87,6 +103,40 @@ describe('AppBootstrapProvider', () => {
     expect(initializeLocalNotifications).toHaveBeenCalledTimes(1);
     expect(syncWorkoutReminderNotifications).toHaveBeenCalledTimes(1);
     expect(registerNotificationResponseListener).toHaveBeenCalledTimes(1);
+    expect(recordDiagnosticEvent).toHaveBeenCalledWith({
+      scope: 'app',
+      operation: 'app.bootstrap',
+      phase: 'start',
+    });
+    expect(recordDiagnosticEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'app',
+        operation: 'app.bootstrap',
+        phase: 'success',
+        detail: expect.objectContaining({ durationMs: expect.any(Number) }),
+      }),
+    );
+  });
+
+  it('records notification bootstrap failures while keeping the app ready', async () => {
+    const failure = new Error('notification setup failed');
+    (initializeLocalNotifications as jest.Mock).mockRejectedValueOnce(failure);
+
+    const screen = renderScreen(
+      <AppBootstrapProvider>
+        <Consumer />
+      </AppBootstrapProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('bootstrap-ready').props.children).toBe('true'));
+    await waitFor(() =>
+      expect(recordDiagnosticError).toHaveBeenCalledWith({
+        scope: 'service',
+        operation: 'notifications.bootstrap',
+        code: 'notifications_bootstrap_failed',
+        error: failure,
+      }),
+    );
   });
 
   it('syncs the Android auto backup payload when the app goes to background', async () => {
@@ -101,6 +151,28 @@ describe('AppBootstrapProvider', () => {
     appStateListener?.('background');
 
     await waitFor(() => expect(syncAutoBackupSnapshotIfEnabled).toHaveBeenCalledTimes(1));
+  });
+
+  it('records background auto-backup failures without changing lifecycle behavior', async () => {
+    const failure = new Error('backup failed');
+    (syncAutoBackupSnapshotIfEnabled as jest.Mock).mockRejectedValueOnce(failure);
+    const screen = renderScreen(
+      <AppBootstrapProvider>
+        <Consumer />
+      </AppBootstrapProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('bootstrap-ready').props.children).toBe('true'));
+    appStateListener?.('background');
+
+    await waitFor(() =>
+      expect(recordDiagnosticError).toHaveBeenCalledWith({
+        scope: 'service',
+        operation: 'dataTransfer.autoBackupSync',
+        code: 'auto_backup_sync_failed',
+        error: failure,
+      }),
+    );
   });
 
   it('refreshes the displayed bootstrap state', async () => {

@@ -308,13 +308,14 @@ describe('ImportReviewScreen', () => {
     const renderedTexts = flattenRenderedText(screen.toJSON());
     const matchedIndex = renderedTexts.indexOf('Supino reto');
     const pendingIndex = renderedTexts.indexOf('Remada importada');
-    const matchedMessage = screen.getByText('0 ocorrências para revisar - exercício encontrado na base');
+    const matchedMessage = screen.getByText('Exercício encontrado na base');
 
     expect(matchedIndex).toBeGreaterThan(-1);
     expect(pendingIndex).toBeGreaterThan(-1);
     expect(matchedIndex).toBeLessThan(pendingIndex);
     expect(StyleSheet.flatten(matchedMessage.props.style).color).toBe(colors.primary);
-    expect(screen.getByText('2 ocorrência(s) para revisar')).toBeTruthy();
+    expect(screen.getByText('Revisão necessária')).toBeTruthy();
+    expect(screen.queryByText('2 ocorrência(s) para revisar')).toBeNull();
     expect(screen.queryByText('3 ocorrência(s) para revisar')).toBeNull();
     expect(screen.getByTestId('btn-import-review-replace-supino-reto')).toBeTruthy();
     expect(screen.getByTestId('btn-import-review-edit-supino-reto')).toBeTruthy();
@@ -372,7 +373,7 @@ describe('ImportReviewScreen', () => {
     expect(screen.queryByText('Supino reto')).toBeNull();
     expect(screen.queryByTestId('btn-import-review-replace-supino-reto')).toBeNull();
     expect(screen.getByText('Remada importada')).toBeTruthy();
-    expect(screen.getByText('2 ocorrência(s) para revisar')).toBeTruthy();
+    expect(screen.getByText('Revisão necessária')).toBeTruthy();
   });
 
   it('keeps a replaced exact match in its current position instead of moving it below pending items', () => {
@@ -770,7 +771,7 @@ describe('ImportReviewScreen', () => {
     expect(screen.getByText('Importação Rotina Frogs')).toBeTruthy();
     expect(screen.getByText('upper-revisao.json · 1 rotina importada')).toBeTruthy();
     expect(screen.getByText('Exercícios importados da rotina')).toBeTruthy();
-    expect(screen.getByText('1 ocorrência(s) para revisar')).toBeTruthy();
+    expect(screen.getByText('Revisão necessária')).toBeTruthy();
 
     fireEvent.press(screen.getByTestId('btn-import-review-skip-adjustments'));
 

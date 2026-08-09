@@ -88,11 +88,27 @@ describe('repo hygiene', () => {
   it('stores Android auto backup opt-in state as a real local preference', () => {
     const databaseSource = readRepoFile('src/shared/db/database.ts');
 
-    expect(databaseSource).toContain('const SCHEMA_VERSION = 14');
+    expect(databaseSource).toContain('const SCHEMA_VERSION = 15');
     expect(databaseSource).toContain('auto_backup_enabled INTEGER NOT NULL DEFAULT 0');
     expect(databaseSource).toContain('auto_backup_last_exported_at TEXT');
     expect(databaseSource).toContain("rest_timer_display_format TEXT NOT NULL DEFAULT 'seconds'");
     expect(databaseSource).toContain('set_type_sequence_json TEXT');
+    expect(databaseSource).not.toContain('exercise_demo_variant_preference');
+  });
+
+  it('does not ship the rejected exercise video infrastructure', () => {
+    const packageJson = readRepoFile('package.json');
+    const androidBuild = readRepoFile('android/app/build.gradle');
+    const mainApplication = readRepoFile(
+      'android/app/src/main/java/com/frogworkouttracker/app/MainApplication.kt',
+    );
+
+    expect(packageJson).not.toContain('media:source:snapshot');
+    expect(packageJson).not.toContain('worker:deploy');
+    expect(androidBuild).not.toContain('com.google.android.play:integrity');
+    expect(mainApplication).not.toContain('PlayIntegrityPackage');
+    expect(existsSync(path.join(repoRoot, 'src/modules/exercise-media'))).toBe(false);
+    expect(existsSync(path.join(repoRoot, 'workers/exercise-media'))).toBe(false);
   });
 
   it('keeps exercise deletion based on deleted_at instead of hidden archive state', () => {
@@ -143,13 +159,13 @@ describe('repo hygiene', () => {
     };
     const buildGradle = readRepoFile('android/app/build.gradle');
 
-    expect(packageJson.version).toBe('0.1.8-beta');
-    expect(packageLockJson.version).toBe('0.1.8-beta');
-    expect(packageLockJson.packages?.['']?.version).toBe('0.1.8-beta');
-    expect(appJson.expo?.version).toBe('0.1.8-beta');
-    expect(appJson.expo?.android?.versionCode).toBe(8);
-    expect(buildGradle).toContain('versionCode 8');
-    expect(buildGradle).toContain('versionName "0.1.8-beta"');
+    expect(packageJson.version).toBe('0.1.9-beta');
+    expect(packageLockJson.version).toBe('0.1.9-beta');
+    expect(packageLockJson.packages?.['']?.version).toBe('0.1.9-beta');
+    expect(appJson.expo?.version).toBe('0.1.9-beta');
+    expect(appJson.expo?.android?.versionCode).toBe(9);
+    expect(buildGradle).toContain('versionCode 9');
+    expect(buildGradle).toContain('versionName "0.1.9-beta"');
     expect(buildGradle).not.toContain('versionName "1.0.0"');
   });
 

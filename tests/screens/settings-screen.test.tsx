@@ -556,14 +556,7 @@ describe('SettingsScreen', () => {
     const lastSettingsScroll = scrollToSpy.mock.calls.at(-1)?.[0] as { y?: number } | undefined;
     expect(lastSettingsScroll?.y ?? 0).toBeGreaterThan(520);
     expect(scrollToEndSpy).not.toHaveBeenCalled();
-    expect(getDiagnosticEvents()).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ type: 'keyboard', screen: 'settings', status: 'show', height: 280 }),
-        expect.objectContaining({ type: 'scroll', screen: 'settings', offset: 520 }),
-        expect.objectContaining({ type: 'focus', screen: 'settings', fieldId: 'settings-default-rest' }),
-        expect.objectContaining({ type: 'measure', screen: 'settings', fieldId: 'settings-default-rest' }),
-      ]),
-    );
+    expect(getDiagnosticEvents()).toEqual([]);
 
     scrollToSpy.mockClear();
     const displayNameInput = screen.getByTestId('input-settings-display-name');
@@ -576,12 +569,7 @@ describe('SettingsScreen', () => {
     });
 
     expect(scrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ animated: true, y: expect.any(Number) }));
-    expect(getDiagnosticEvents()).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ type: 'focus', screen: 'settings', fieldId: 'input-settings-display-name' }),
-        expect.objectContaining({ type: 'measure', screen: 'settings', fieldId: 'input-settings-display-name' }),
-      ]),
-    );
+    expect(getDiagnosticEvents()).toEqual([]);
 
     act(() => {
       keyboardHideListeners.forEach((listener) => listener());
@@ -611,7 +599,12 @@ describe('SettingsScreen', () => {
 
     expect(diagnosticsScreen.getByTestId('card-settings-diagnostics')).toBeTruthy();
     expect(diagnosticsScreen.getByText('Diagnóstico')).toBeTruthy();
-    expect(diagnosticsScreen.getByText('Não inclui valores digitados.')).toBeTruthy();
+    expect(
+      diagnosticsScreen.getByText('Registra navegação, serviços, banco local e erros técnicos.'),
+    ).toBeTruthy();
+    expect(
+      diagnosticsScreen.getByText('Não inclui nomes, notas, métricas pessoais ou valores digitados.'),
+    ).toBeTruthy();
 
     fireEvent.press(diagnosticsScreen.getByTestId('btn-settings-diagnostics-export'));
 

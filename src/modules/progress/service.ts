@@ -16,6 +16,7 @@ import {
   getYearKey
 } from '@/src/modules/progress/analytics';
 import { database, initializeDatabase } from '@/src/shared/db/database';
+import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
 import {
   AnalyticsPeriod,
   BodyProgressSnapshot,
@@ -293,7 +294,7 @@ const getCachedYearKeys = () =>
     'SELECT year_key FROM yearly_reviews ORDER BY year_key DESC',
   );
 
-export const refreshAnalyticsCaches = () => {
+const refreshAnalyticsCachesInternal = () => {
   initializeDatabase();
 
   database.execSync(`
@@ -620,6 +621,17 @@ export const refreshAnalyticsCaches = () => {
   });
 };
 
+export const refreshAnalyticsCaches = () =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'progress.refreshCaches',
+      errorCode: 'refresh_analytics_caches_failed',
+    },
+    refreshAnalyticsCachesInternal,
+    () => ({ refreshed: true }),
+  );
+
 const ensureAnalyticsCaches = () => {
   initializeDatabase();
 
@@ -633,7 +645,7 @@ const ensureAnalyticsCaches = () => {
   }
 };
 
-export const getOverviewAnalyticsSnapshot = (
+const getOverviewAnalyticsSnapshotInternal = (
   period: AnalyticsPeriod,
   options?: { month?: Date },
 ): OverviewAnalyticsSnapshot => {
@@ -755,7 +767,26 @@ export const getOverviewAnalyticsSnapshot = (
   };
 };
 
-export const listExerciseAnalytics = (period: AnalyticsPeriod): ExerciseAnalyticsSnapshot[] => {
+export const getOverviewAnalyticsSnapshot = (
+  period: AnalyticsPeriod,
+  options?: { month?: Date },
+) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'progress.loadOverview',
+      errorCode: 'load_progress_overview_failed',
+      coalesce: true,
+      detail: { period },
+    },
+    () => getOverviewAnalyticsSnapshotInternal(period, options),
+    (snapshot) => ({
+      calendarDays: snapshot.calendar.length,
+      recordCount: snapshot.recentRecords.length,
+    }),
+  );
+
+const listExerciseAnalyticsInternal = (period: AnalyticsPeriod): ExerciseAnalyticsSnapshot[] => {
   ensureAnalyticsCaches();
 
   const params: (string | number)[] = [];
@@ -933,7 +964,20 @@ export const listExerciseAnalytics = (period: AnalyticsPeriod): ExerciseAnalytic
   }));
 };
 
-export const getMuscleAnalyticsSnapshot = (period: AnalyticsPeriod): MuscleAnalyticsSnapshot => {
+export const listExerciseAnalytics = (period: AnalyticsPeriod) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'progress.listExerciseAnalytics',
+      errorCode: 'list_exercise_analytics_failed',
+      coalesce: true,
+      detail: { period },
+    },
+    () => listExerciseAnalyticsInternal(period),
+    (exercises) => ({ resultCount: exercises.length }),
+  );
+
+const getMuscleAnalyticsSnapshotInternal = (period: AnalyticsPeriod): MuscleAnalyticsSnapshot => {
   const muscles = getMuscleDistribution(period);
 
   return {
@@ -949,7 +993,20 @@ export const getMuscleAnalyticsSnapshot = (period: AnalyticsPeriod): MuscleAnaly
   };
 };
 
-export const getBodyProgressSnapshot = (period: AnalyticsPeriod): BodyProgressSnapshot => {
+export const getMuscleAnalyticsSnapshot = (period: AnalyticsPeriod) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'progress.loadMuscles',
+      errorCode: 'load_muscle_analytics_failed',
+      coalesce: true,
+      detail: { period },
+    },
+    () => getMuscleAnalyticsSnapshotInternal(period),
+    (snapshot) => ({ resultCount: snapshot.muscles.length }),
+  );
+
+const getBodyProgressSnapshotInternal = (period: AnalyticsPeriod): BodyProgressSnapshot => {
   ensureAnalyticsCaches();
 
   const timeline = listBodyMeasurementsWithContext(period);
@@ -975,13 +1032,40 @@ export const getBodyProgressSnapshot = (period: AnalyticsPeriod): BodyProgressSn
   };
 };
 
-export const listAvailableMonthlyReports = () =>
+export const getBodyProgressSnapshot = (period: AnalyticsPeriod) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'progress.loadBody',
+      errorCode: 'load_body_progress_failed',
+      coalesce: true,
+      detail: { period },
+    },
+    () => getBodyProgressSnapshotInternal(period),
+    (snapshot) => ({ entryCount: snapshot.timeline.length }),
+  );
+
+const listAvailableMonthlyReportsInternal = () =>
   getCachedMonthKeys().map((row) => row.month_key);
 
-export const listAvailableYearInReviewKeys = () =>
+export const listAvailableMonthlyReports = () =>
+  runDiagnosticOperation(
+    { scope: 'service', operation: 'progress.listMonthlyReports', coalesce: true },
+    listAvailableMonthlyReportsInternal,
+    (keys) => ({ resultCount: keys.length }),
+  );
+
+const listAvailableYearInReviewKeysInternal = () =>
   getCachedYearKeys().map((row) => row.year_key);
 
-export const getMonthlyReport = (monthKey?: ReportMonthKey | null): MonthlyReportSnapshot | null => {
+export const listAvailableYearInReviewKeys = () =>
+  runDiagnosticOperation(
+    { scope: 'service', operation: 'progress.listYearReviews', coalesce: true },
+    listAvailableYearInReviewKeysInternal,
+    (keys) => ({ resultCount: keys.length }),
+  );
+
+const getMonthlyReportInternal = (monthKey?: ReportMonthKey | null): MonthlyReportSnapshot | null => {
   ensureAnalyticsCaches();
 
   const targetKey = monthKey ?? getCachedMonthKeys()[0]?.month_key ?? null;
@@ -997,7 +1081,19 @@ export const getMonthlyReport = (monthKey?: ReportMonthKey | null): MonthlyRepor
   return row ? (JSON.parse(row.payload_json) as MonthlyReportSnapshot) : null;
 };
 
-export const getYearInReview = (yearKey?: ReportYearKey | null): YearInReviewSnapshot | null => {
+export const getMonthlyReport = (monthKey?: ReportMonthKey | null) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'progress.loadMonthlyReport',
+      errorCode: 'load_monthly_report_failed',
+      coalesce: true,
+    },
+    () => getMonthlyReportInternal(monthKey),
+    (report) => ({ found: Boolean(report) }),
+  );
+
+const getYearInReviewInternal = (yearKey?: ReportYearKey | null): YearInReviewSnapshot | null => {
   ensureAnalyticsCaches();
 
   const targetKey = yearKey ?? getCachedYearKeys().slice(-1)[0]?.year_key ?? null;
@@ -1013,7 +1109,19 @@ export const getYearInReview = (yearKey?: ReportYearKey | null): YearInReviewSna
   return row ? (JSON.parse(row.payload_json) as YearInReviewSnapshot) : null;
 };
 
-export const getDashboardSnapshot = (): DashboardSnapshot => {
+export const getYearInReview = (yearKey?: ReportYearKey | null) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'progress.loadYearReview',
+      errorCode: 'load_year_review_failed',
+      coalesce: true,
+    },
+    () => getYearInReviewInternal(yearKey),
+    (review) => ({ found: Boolean(review) }),
+  );
+
+const getDashboardSnapshotInternal = (): DashboardSnapshot => {
   const overview = getOverviewAnalyticsSnapshot('all');
 
   return {
@@ -1041,6 +1149,18 @@ export const getDashboardSnapshot = (): DashboardSnapshot => {
     activeWorkout: overview.activeWorkout,
   };
 };
+
+export const getDashboardSnapshot = () =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'progress.loadDashboard',
+      errorCode: 'load_dashboard_failed',
+      coalesce: true,
+    },
+    getDashboardSnapshotInternal,
+    (snapshot) => ({ recordCount: snapshot.recentRecords.length }),
+  );
 
 export const getAnalyticsSummaryCards = (period: AnalyticsPeriod) => {
   const overview = getOverviewAnalyticsSnapshot(period);

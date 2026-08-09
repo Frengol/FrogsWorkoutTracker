@@ -46,7 +46,10 @@ jest.mock('@/src/shared/db/database', () => ({
     instructions: row.instructions,
   })),
   resetSeededDatabase: jest.fn(),
-  runInTransaction: jest.fn((callback) => callback()),
+  runInTransaction: jest.fn((optionsOrCallback, callback) =>
+    (callback ?? optionsOrCallback)(),
+  ),
+  syncExerciseCatalogWithinTransaction: jest.fn(),
   writeAuditLog: jest.fn(),
 }));
 
@@ -60,6 +63,11 @@ jest.mock('@/src/modules/workouts/service', () => ({
 
 jest.mock('@/src/modules/media/service', () => ({
   clearAllWorkoutMediaFiles: jest.fn(async () => undefined),
+}));
+
+jest.mock('@/src/shared/diagnostics/service', () => ({
+  runDiagnosticAsyncOperation: jest.fn((_input, callback) => callback()),
+  runDiagnosticOperation: jest.fn((_input, callback) => callback()),
 }));
 
 const mockLegacyContentByUri = new Map<string, string>();
@@ -122,11 +130,14 @@ import {
   getTableRows,
   insertRow,
   resetSeededDatabase,
+  runInTransaction,
+  syncExerciseCatalogWithinTransaction,
 } from '@/src/shared/db/database';
 import { clearAllWorkoutMediaFiles } from '@/src/modules/media/service';
 import { refreshAnalyticsCaches } from '@/src/modules/progress/service';
 import { rebuildCompletedWorkoutDerivedData } from '@/src/modules/workouts/service';
 import { toCsv } from '@/src/shared/utils/csv';
+import { runDiagnosticAsyncOperation } from '@/src/shared/diagnostics/service';
 
 let mockExistingSuccessfulImport: { id: string } | null = null;
 let mockLastImportJob: {
@@ -350,6 +361,15 @@ describe('data transfer service', () => {
     await exportBackupJson();
 
     expect(Sharing.shareAsync).toHaveBeenCalledTimes(3);
+    expect(runDiagnosticAsyncOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'dataTransfer.exportBackup',
+        errorCode: 'export_backup_failed',
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
   });
 
   it('preserves plate equipment in manual and Android auto backup payloads', async () => {
@@ -1135,7 +1155,7 @@ describe('data transfer service', () => {
     ]);
   });
 
-  it('auto-matches exact standard Frogs routine exercises and points routine rows to the existing base exercise', async () => {
+  it('auto-matches standard Frogs routine exercises by canonical slug despite changed visible fields', async () => {
     const pickedFile = new File('file:///mock-documents/picked-routine-match.json');
     pickedFile.create();
     pickedFile.write(
@@ -1161,13 +1181,13 @@ describe('data transfer service', () => {
               setTypes: ['normal', 'failure', 'normal', 'normal'],
               exercise: {
                 id: 'exercise-imported-supino',
-                slug: 'supino-importado',
-                name: 'Supino reto',
+                slug: 'supino-reto',
+                name: 'Supino reto antigo',
                 muscleGroup: 'chest',
                 secondaryMuscles: ['triceps'],
                 equipment: 'barbell',
                 modality: 'strength',
-                instructions: 'Mantenha escápulas firmes.',
+                instructions: 'Texto antigo da base.',
                 isCustom: false,
               },
             },
@@ -1185,9 +1205,12 @@ describe('data transfer service', () => {
       }
       return [];
     });
-    (database.getFirstSync as jest.Mock).mockImplementation((sql: string) => {
+    (database.getFirstSync as jest.Mock).mockImplementation((sql: string, value?: string) => {
       if (sql.includes('FROM import_jobs') && sql.includes('checksum')) {
         return null;
+      }
+      if (sql.includes('WHERE slug = ?') && sql.includes('is_custom = 0') && value === 'supino-reto') {
+        return createExerciseRow();
       }
       if (sql.includes('FROM exercises WHERE id = ?')) {
         return null;
@@ -1207,15 +1230,160 @@ describe('data transfer service', () => {
     expect(result).toEqual(expect.objectContaining({ status: 'pending_review' }));
     expect(summary.exerciseGroups).toEqual([
       expect.objectContaining({
-        importedName: 'Supino reto',
+        importedName: 'Supino reto antigo',
         status: 'auto_matched',
-        differenceCount: 0,
         matchedExerciseId: 'exercise-existing-supino',
         resolvedExerciseId: 'exercise-existing-supino',
       }),
     ]);
     expect(routineExerciseInsert[12]).toBe('exercise-existing-supino');
     expect(routineExerciseInsert[25]).toBe(JSON.stringify(['normal', 'failure', 'normal', 'normal']));
+  });
+
+  it('keeps a standard routine exercise with an unknown slug pending even when visible fields match', async () => {
+    const pickedFile = new File('file:///mock-documents/picked-routine-unknown-standard-slug.json');
+    pickedFile.create();
+    pickedFile.write(
+      JSON.stringify({
+        kind: 'frog_routine',
+        version: 1,
+        exportedAt: '2026-08-09T10:00:00.000Z',
+        routine: {
+          id: 'routine-source',
+          name: 'Upper desconhecido',
+          exercises: [
+            {
+              exerciseId: 'exercise-imported-supino',
+              targetSets: 3,
+              targetRepsLabel: '8-10',
+              restSeconds: 90,
+              exercise: {
+                id: 'exercise-imported-supino',
+                slug: 'supino-importado-desconhecido',
+                name: 'Supino reto',
+                muscleGroup: 'chest',
+                secondaryMuscles: ['triceps'],
+                equipment: 'barbell',
+                modality: 'strength',
+                instructions: 'Mantenha escápulas firmes.',
+                isCustom: false,
+              },
+            },
+          ],
+        },
+      }),
+    );
+    (DocumentPicker as any).__setDocumentPickerResult({
+      canceled: false,
+      assets: [{ uri: pickedFile.uri, name: 'upper-desconhecido.json', mimeType: 'application/json' }],
+    });
+    (database.getAllSync as jest.Mock).mockImplementation((sql: string) =>
+      sql.includes('FROM exercises') ? [createExerciseRow()] : [],
+    );
+    (database.getFirstSync as jest.Mock).mockImplementation((sql: string) => {
+      if (sql.includes('FROM import_jobs') && sql.includes('checksum')) {
+        return null;
+      }
+      return null;
+    });
+
+    await pickAndImportRoutineJson();
+
+    const summary = JSON.parse(getLastImportJobInsertCall()[8]);
+    const routineExerciseInsert = (database.runSync as jest.Mock).mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO routine_exercises'),
+    );
+
+    expect(summary.exerciseGroups).toEqual([
+      expect.objectContaining({
+        importedName: 'Supino reto',
+        status: 'pending',
+        matchedExerciseId: null,
+        resolvedExerciseId: null,
+      }),
+    ]);
+    expect(routineExerciseInsert[12]).toBe('exercise-imported-supino');
+  });
+
+  it('maps a retired standard routine slug to the canonical standard exercise despite old visible copy', async () => {
+    const pickedFile = new File('file:///mock-documents/picked-routine-legacy-slug.json');
+    pickedFile.create();
+    pickedFile.write(
+      JSON.stringify({
+        kind: 'frog_routine',
+        version: 1,
+        exportedAt: '2026-08-09T10:00:00.000Z',
+        routine: {
+          id: 'routine-source',
+          name: 'Pull legado',
+          exercises: [
+            {
+              exerciseId: 'exercise-imported-high-row',
+              targetSets: 3,
+              targetRepsLabel: '8-10',
+              restSeconds: 90,
+              exercise: {
+                id: 'exercise-imported-high-row',
+                slug: 'machine-high-row',
+                name: 'Remada alta na máquina',
+                muscleGroup: 'back',
+                secondaryMuscles: ['biceps'],
+                equipment: 'machine',
+                modality: 'strength',
+                instructions: 'Texto antigo.',
+                isCustom: false,
+              },
+            },
+          ],
+        },
+      }),
+    );
+    (DocumentPicker as any).__setDocumentPickerResult({
+      canceled: false,
+      assets: [{ uri: pickedFile.uri, name: 'pull-legado.json', mimeType: 'application/json' }],
+    });
+    (database.getAllSync as jest.Mock).mockReturnValue([]);
+    (database.getFirstSync as jest.Mock).mockImplementation((sql: string, value?: string) => {
+      if (sql.includes('FROM import_jobs') && sql.includes('checksum')) {
+        return null;
+      }
+      if (sql.includes('WHERE slug = ?') && sql.includes('is_custom = 0') && value === 'machine-row') {
+        return createExerciseRow({
+          id: 'exercise-canonical-machine-row',
+          slug: 'machine-row',
+          name: 'Remada na máquina',
+          muscle_group: 'back',
+          secondary_muscles_json: '["biceps"]',
+          equipment: 'machine',
+          instructions: 'Texto canônico.',
+        });
+      }
+      if (sql.includes('FROM exercises WHERE id = ?')) {
+        return null;
+      }
+      return null;
+    });
+
+    const result = await pickAndImportRoutineJson();
+    const importJobCall = getLastImportJobInsertCall();
+    const summary = JSON.parse(importJobCall[8]);
+    const exerciseInsert = (database.runSync as jest.Mock).mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO exercises'),
+    );
+    const routineExerciseInsert = (database.runSync as jest.Mock).mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO routine_exercises'),
+    );
+
+    expect(result).toEqual(expect.objectContaining({ status: 'pending_review' }));
+    expect(summary.exerciseGroups).toEqual([
+      expect.objectContaining({
+        status: 'auto_matched',
+        matchedExerciseId: 'exercise-canonical-machine-row',
+        resolvedExerciseId: 'exercise-canonical-machine-row',
+      }),
+    ]);
+    expect(exerciseInsert[11]).toBe('custom-exercise-imported-high-row');
+    expect(routineExerciseInsert[12]).toBe('exercise-canonical-machine-row');
   });
 
   it('keeps exact custom Frogs routine exercise matches visible for review', async () => {
@@ -1285,11 +1453,102 @@ describe('data transfer service', () => {
     expect(summary.exerciseGroups).toEqual([
       expect.objectContaining({
         importedName: 'Supino reto',
-        status: 'matched',
+        status: 'pending',
         differenceCount: 0,
-        matchedExerciseId: 'exercise-existing-supino',
-        resolvedExerciseId: 'exercise-existing-supino',
+        matchedExerciseId: null,
+        resolvedExerciseId: null,
       }),
+    ]);
+  });
+
+  it('separates standard and custom routine exercises that share the same visible name', async () => {
+    const pickedFile = new File('file:///mock-documents/picked-routine-standard-and-custom-same-name.json');
+    const exerciseCopy = {
+      name: 'Supino reto',
+      muscleGroup: 'chest',
+      secondaryMuscles: ['triceps'],
+      equipment: 'barbell',
+      modality: 'strength',
+      instructions: 'Mantenha escápulas firmes.',
+    };
+    pickedFile.create();
+    pickedFile.write(
+      JSON.stringify({
+        kind: 'frog_routine',
+        version: 1,
+        exportedAt: '2026-08-09T10:00:00.000Z',
+        routine: {
+          id: 'routine-source',
+          name: 'Upper com nomes repetidos',
+          exercises: [
+            {
+              exerciseId: 'exercise-standard-supino',
+              targetSets: 3,
+              restSeconds: 90,
+              exercise: {
+                id: 'exercise-standard-supino',
+                slug: 'supino-reto',
+                isCustom: false,
+                ...exerciseCopy,
+              },
+            },
+            {
+              exerciseId: 'exercise-custom-supino',
+              targetSets: 3,
+              restSeconds: 90,
+              exercise: {
+                id: 'exercise-custom-supino',
+                slug: 'supino-do-usuario',
+                isCustom: true,
+                ...exerciseCopy,
+              },
+            },
+          ],
+        },
+      }),
+    );
+    (DocumentPicker as any).__setDocumentPickerResult({
+      canceled: false,
+      assets: [{ uri: pickedFile.uri, name: 'upper-nomes-repetidos.json', mimeType: 'application/json' }],
+    });
+    (database.getAllSync as jest.Mock).mockImplementation((sql: string) =>
+      sql.includes('FROM exercises') ? [createExerciseRow()] : [],
+    );
+    (database.getFirstSync as jest.Mock).mockImplementation((sql: string, value?: string) => {
+      if (sql.includes('FROM import_jobs') && sql.includes('checksum')) {
+        return null;
+      }
+      if (sql.includes('WHERE slug = ?') && sql.includes('is_custom = 0') && value === 'supino-reto') {
+        return createExerciseRow();
+      }
+      return null;
+    });
+
+    await pickAndImportRoutineJson();
+
+    const summary = JSON.parse(getLastImportJobInsertCall()[8]);
+    const routineExerciseInserts = (database.runSync as jest.Mock).mock.calls.filter(([sql]) =>
+      String(sql).includes('INSERT INTO routine_exercises'),
+    );
+    expect(summary.exerciseGroups).toHaveLength(2);
+    expect(summary.exerciseGroups).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          importedName: 'Supino reto',
+          status: 'auto_matched',
+          resolvedExerciseId: 'exercise-existing-supino',
+        }),
+        expect.objectContaining({
+          importedName: 'Supino reto',
+          status: 'pending',
+          matchedExerciseId: null,
+          resolvedExerciseId: null,
+        }),
+      ]),
+    );
+    expect(routineExerciseInserts.map((call) => call[12])).toEqual([
+      'exercise-existing-supino',
+      'exercise-custom-supino',
     ]);
   });
 
@@ -2040,7 +2299,31 @@ describe('data transfer service', () => {
     expect(insertRow).not.toHaveBeenCalledWith('audit_logs', expect.anything());
     expect(insertRow).not.toHaveBeenCalledWith('import_jobs', expect.anything());
     expect(insertRow).not.toHaveBeenCalledWith('analytics_daily', expect.anything());
+    expect(syncExerciseCatalogWithinTransaction).toHaveBeenCalledWith('device-1');
     expect(refreshAnalyticsCaches).toHaveBeenCalled();
+  });
+
+  it('keeps backup restoration and current catalog synchronization in one rollback boundary', () => {
+    (syncExerciseCatalogWithinTransaction as jest.Mock).mockImplementationOnce(() => {
+      throw new Error('simulated catalog sync failure');
+    });
+    const backup = {
+      version: 1 as const,
+      exportedAt: '2026-08-09T10:00:00.000Z',
+      deviceId: 'device-1',
+      tables: {
+        users: [{ id: 'user-from-backup' }],
+      },
+    };
+
+    expect(() => restoreBackupTextForTests(JSON.stringify(backup), 'frog-backup-v1.json')).toThrow(
+      'simulated catalog sync failure',
+    );
+    expect(runInTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'dataTransfer.applyBackupRestore', mode: 'immediate' }),
+      expect.any(Function),
+    );
+    expect(refreshAnalyticsCaches).not.toHaveBeenCalled();
   });
 
   it('stages external backup JSON files with exercises for review before replacing local data', async () => {
@@ -2089,7 +2372,7 @@ describe('data transfer service', () => {
     expect(clearTable).not.toHaveBeenCalled();
     expect(insertRow).not.toHaveBeenCalled();
     expect(summary.backupRestore.exerciseIdsByGroupKey).toEqual({
-      'puxada-backup': ['exercise-backup-puxada'],
+      'standard-puxada-backup': ['exercise-backup-puxada'],
     });
     expect(summary.backupRestore.envelope.tables.exercises[0]).toEqual(
       expect.not.objectContaining({ is_archived: expect.anything() }),
@@ -2104,11 +2387,13 @@ describe('data transfer service', () => {
     ]);
   });
 
-  it('auto-matches exact standard backup exercises and restores references to the existing base exercise', async () => {
+  it('auto-matches standard backup exercises by canonical slug and restores current official copy', async () => {
     const externalFile = new File('file:///mock-documents/external-backup-auto-match.json');
     const backupExercise = createExerciseRow({
       id: 'exercise-backup-supino',
-      slug: 'supino-backup',
+      slug: 'supino-reto',
+      name: 'Supino reto antigo',
+      instructions: 'Texto antigo da base.',
       is_custom: 0,
     });
     externalFile.create();
@@ -2147,6 +2432,9 @@ describe('data transfer service', () => {
       if (sql.includes('FROM import_jobs') && sql.includes('checksum')) {
         return null;
       }
+      if (sql.includes('WHERE slug = ?') && sql.includes('is_custom = 0') && value === 'supino-reto') {
+        return createExerciseRow();
+      }
       if (sql.includes('SELECT * FROM exercises WHERE id = ?') && value === 'exercise-existing-supino') {
         return createExerciseRow();
       }
@@ -2177,9 +2465,8 @@ describe('data transfer service', () => {
     );
     expect(summary.exerciseGroups).toEqual([
       expect.objectContaining({
-        importedName: 'Supino reto',
+        importedName: 'Supino reto antigo',
         status: 'auto_matched',
-        differenceCount: 0,
         matchedExerciseId: 'exercise-existing-supino',
         resolvedExerciseId: 'exercise-existing-supino',
       }),
@@ -2188,6 +2475,15 @@ describe('data transfer service', () => {
     saveImportReview(result.reviewJobId!, { allowUnresolved: false });
 
     expect(insertRow).toHaveBeenCalledWith('exercises', expect.objectContaining({ id: 'exercise-existing-supino' }));
+    expect(insertRow).toHaveBeenCalledWith(
+      'exercises',
+      expect.objectContaining({
+        id: 'exercise-existing-supino',
+        slug: 'supino-reto',
+        name: 'Supino reto',
+        instructions: 'Mantenha escápulas firmes.',
+      }),
+    );
     expect(insertRow).not.toHaveBeenCalledWith('exercises', expect.objectContaining({ id: 'exercise-backup-supino' }));
     expect(insertRow).toHaveBeenCalledWith(
       'workout_exercises',
@@ -2200,6 +2496,190 @@ describe('data transfer service', () => {
     expect(insertRow).toHaveBeenCalledWith(
       'pr_records',
       expect.objectContaining({ id: 'pr-from-backup', exercise_id: 'exercise-existing-supino' }),
+    );
+  });
+
+  it('keeps standard backup exercises with unknown slugs pending despite exact visible fields', async () => {
+    const externalFile = new File('file:///mock-documents/external-backup-unknown-standard-slug.json');
+    externalFile.create();
+    externalFile.write(
+      JSON.stringify({
+        version: 1,
+        exportedAt: '2026-08-09T10:00:00.000Z',
+        deviceId: 'device-1',
+        tables: {
+          exercises: [
+            createExerciseRow({
+              id: 'exercise-backup-supino',
+              slug: 'supino-desconhecido',
+              is_custom: 0,
+            }),
+          ],
+        },
+      }),
+    );
+    (database.getAllSync as jest.Mock).mockImplementation((sql: string) =>
+      sql.includes('FROM exercises') ? [createExerciseRow()] : [],
+    );
+    (database.getFirstSync as jest.Mock).mockImplementation((sql: string) => {
+      if (sql.includes('FROM import_jobs') && sql.includes('checksum')) {
+        return null;
+      }
+      return null;
+    });
+
+    await importExternalDataFile({ uri: externalFile.uri, fileName: 'frog-backup-v1.json' });
+
+    const summary = JSON.parse(getLastImportJobInsertCall()[8]);
+    expect(summary.exerciseGroups).toEqual([
+      expect.objectContaining({
+        importedName: 'Supino reto',
+        status: 'pending',
+        matchedExerciseId: null,
+        resolvedExerciseId: null,
+      }),
+    ]);
+  });
+
+  it('keeps a custom backup exercise pending when it has the same name as a recognized standard exercise', async () => {
+    const externalFile = new File('file:///mock-documents/external-backup-standard-and-custom-same-name.json');
+    externalFile.create();
+    externalFile.write(
+      JSON.stringify({
+        version: 1,
+        exportedAt: '2026-08-09T10:00:00.000Z',
+        deviceId: 'device-1',
+        tables: {
+          exercises: [
+            createExerciseRow({
+              id: 'exercise-standard-supino',
+              slug: 'supino-reto',
+              name: 'Supino reto',
+              is_custom: 0,
+            }),
+            createExerciseRow({
+              id: 'exercise-custom-supino',
+              slug: 'supino-do-usuario',
+              name: 'Supino reto',
+              is_custom: 1,
+            }),
+          ],
+        },
+      }),
+    );
+    (database.getAllSync as jest.Mock).mockImplementation((sql: string) =>
+      sql.includes('FROM exercises') ? [createExerciseRow()] : [],
+    );
+    (database.getFirstSync as jest.Mock).mockImplementation((sql: string, value?: string) => {
+      if (sql.includes('FROM import_jobs') && sql.includes('checksum')) {
+        return null;
+      }
+      if (sql.includes('WHERE slug = ?') && sql.includes('is_custom = 0') && value === 'supino-reto') {
+        return createExerciseRow();
+      }
+      return null;
+    });
+
+    await importExternalDataFile({ uri: externalFile.uri, fileName: 'frog-backup-v1.json' });
+
+    const summary = JSON.parse(getLastImportJobInsertCall()[8]);
+    expect(summary.exerciseGroups).toHaveLength(2);
+    expect(summary.exerciseGroups).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          importedName: 'Supino reto',
+          status: 'auto_matched',
+          resolvedExerciseId: 'exercise-existing-supino',
+        }),
+        expect.objectContaining({
+          importedName: 'Supino reto',
+          status: 'pending',
+          matchedExerciseId: null,
+          resolvedExerciseId: null,
+        }),
+      ]),
+    );
+    expect(Object.values(summary.backupRestore.exerciseIdsByGroupKey)).toEqual(
+      expect.arrayContaining([
+        ['exercise-standard-supino'],
+        ['exercise-custom-supino'],
+      ]),
+    );
+  });
+
+  it('recognizes the five corrected v0.1.8 standard exercises exclusively by canonical slug', async () => {
+    const externalFile = new File('file:///mock-documents/external-backup-v018-canonical-slugs.json');
+    const importedRows = [
+      createExerciseRow({
+        id: 'old-dumbbell-fly',
+        slug: 'dumbbell-fly',
+        name: 'Crucifixo com halteres',
+        instructions: 'Texto antigo.',
+      }),
+      createExerciseRow({
+        id: 'old-dumbbell-deadlift',
+        slug: 'dumbbell-romanian-deadlift',
+        name: 'Levantamento terra romeno com halteres',
+        instructions: 'Texto antigo.',
+      }),
+      createExerciseRow({
+        id: 'old-plate-row',
+        slug: 'plate-loaded-high-row',
+        name: 'Remada alta articulada',
+        instructions: 'Texto antigo.',
+      }),
+      createExerciseRow({
+        id: 'old-underhand-plate-row',
+        slug: 'underhand-plate-loaded-high-row',
+        name: 'Remada alta supinada articulada',
+        instructions: 'Texto antigo.',
+      }),
+      createExerciseRow({
+        id: 'old-machine-row',
+        slug: 'machine-high-row',
+        name: 'Remada alta na máquina',
+        instructions: 'Texto antigo.',
+      }),
+    ];
+    const canonicalRows = new Map([
+      ['dumbbell-fly', createExerciseRow({ id: 'current-dumbbell-fly', slug: 'dumbbell-fly', name: 'Crucifixo reto com halteres' })],
+      ['dumbbell-romanian-deadlift', createExerciseRow({ id: 'current-dumbbell-deadlift', slug: 'dumbbell-romanian-deadlift', name: 'Levantamento terra com halteres' })],
+      ['plate-loaded-row', createExerciseRow({ id: 'current-plate-row', slug: 'plate-loaded-row', name: 'Remada articulada' })],
+      ['underhand-plate-loaded-row', createExerciseRow({ id: 'current-underhand-plate-row', slug: 'underhand-plate-loaded-row', name: 'Remada supinada articulada' })],
+      ['machine-row', createExerciseRow({ id: 'current-machine-row', slug: 'machine-row', name: 'Remada na máquina' })],
+    ]);
+    externalFile.create();
+    externalFile.write(
+      JSON.stringify({
+        version: 1,
+        exportedAt: '2026-08-09T10:00:00.000Z',
+        deviceId: 'device-1',
+        tables: { exercises: importedRows },
+      }),
+    );
+    (database.getAllSync as jest.Mock).mockReturnValue([]);
+    (database.getFirstSync as jest.Mock).mockImplementation((sql: string, value?: string) => {
+      if (sql.includes('FROM import_jobs') && sql.includes('checksum')) {
+        return null;
+      }
+      if (sql.includes('WHERE slug = ?') && sql.includes('is_custom = 0')) {
+        return canonicalRows.get(String(value)) ?? null;
+      }
+      return null;
+    });
+
+    await importExternalDataFile({ uri: externalFile.uri, fileName: 'frog-backup-v1.json' });
+
+    const summary = JSON.parse(getLastImportJobInsertCall()[8]);
+    expect(summary.exerciseGroups).toHaveLength(5);
+    expect(summary.exerciseGroups).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ status: 'auto_matched', resolvedExerciseId: 'current-dumbbell-fly' }),
+        expect.objectContaining({ status: 'auto_matched', resolvedExerciseId: 'current-dumbbell-deadlift' }),
+        expect.objectContaining({ status: 'auto_matched', resolvedExerciseId: 'current-plate-row' }),
+        expect.objectContaining({ status: 'auto_matched', resolvedExerciseId: 'current-underhand-plate-row' }),
+        expect.objectContaining({ status: 'auto_matched', resolvedExerciseId: 'current-machine-row' }),
+      ]),
     );
   });
 
@@ -2651,6 +3131,7 @@ describe('data transfer service', () => {
     expect(exerciseInsertCall).toEqual(
       expect.arrayContaining(['Crucifixo legado', 'chest', '[]', 'other', 'strength', 'Exercicio importado localmente.']),
     );
+    expect(exerciseInsertCall[11]).toBe('custom-exercise-legacy-import-1');
   });
 
   it('imports multiple Frogs rows for the same workout and keeps incomplete sets without completion timestamps', () => {
@@ -3009,6 +3490,14 @@ describe('data transfer service', () => {
 
     expect(result.status).toBe('success');
     expect(result.insertedCount).toBe(1);
+    expect(runInTransaction).toHaveBeenCalledWith(
+      {
+        operation: 'dataTransfer.importMeasurements',
+        mode: 'immediate',
+        errorCode: 'import_measurements_failed',
+      },
+      expect.any(Function),
+    );
     expect(database.runSync).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO body_measurements'),
       'measurement-import-1',
@@ -3293,11 +3782,13 @@ describe('data transfer service', () => {
         workoutExerciseIds: [expect.any(String)],
       }),
     ]);
-    expect(
-      (database.runSync as jest.Mock).mock.calls.find(([sql]) => String(sql).includes('INSERT INTO exercises')),
-    ).toEqual(
-      expect.arrayContaining(['puxada-neutra', 'Puxada neutra', 'full_body', '[]', 'other', 'strength', 'Exercicio importado localmente.']),
+    const exerciseInsert = (database.runSync as jest.Mock).mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO exercises'),
     );
+    expect(exerciseInsert).toEqual(
+      expect.arrayContaining(['Puxada neutra', 'full_body', '[]', 'other', 'strength', 'Exercicio importado localmente.']),
+    );
+    expect(exerciseInsert[11]).toMatch(/^custom-/);
   });
 
   it('reuses one placeholder exercise per unknown Hevy exercise name', () => {
@@ -3432,7 +3923,6 @@ describe('data transfer service', () => {
     });
     expect(database.runSync).toHaveBeenCalledWith(
       expect.stringContaining('UPDATE exercises'),
-      'puxada-neutra-ajustada',
       'Puxada neutra ajustada',
       'back',
       JSON.stringify(['biceps']),
@@ -3442,6 +3932,11 @@ describe('data transfer service', () => {
       expect.any(String),
       'exercise-placeholder-1',
     );
+    expect(
+      (database.runSync as jest.Mock).mock.calls
+        .filter(([sql]) => String(sql).includes('UPDATE exercises'))
+        .every(([sql]) => !String(sql).includes('slug =')),
+    ).toBe(true);
     expect(rebuildCompletedWorkoutDerivedData).toHaveBeenCalledTimes(2);
 
     saveImportReview('import-job-1', { allowUnresolved: false });
@@ -3521,6 +4016,163 @@ describe('data transfer service', () => {
       expect.any(String),
       expect.any(String),
       'import-job-match',
+    );
+  });
+
+  it('reconciles only untouched pending standard backup groups by canonical slug', () => {
+    const summary = {
+      insertedCount: 3,
+      skippedCount: 0,
+      workoutIds: [],
+      placeholderExerciseIds: ['placeholder-standard', 'placeholder-custom', 'placeholder-edited'],
+      exerciseGroups: [
+        {
+          key: 'remada-alta-supinada-articulada',
+          importedName: 'Remada alta supinada articulada',
+          placeholderExerciseId: 'placeholder-standard',
+          workoutExerciseIds: [],
+          routineExerciseIds: [],
+          status: 'pending',
+          differenceCount: 6,
+          matchedExerciseId: null,
+          resolvedExerciseId: null,
+        },
+        {
+          key: 'puxada-alta-com-triangulo',
+          importedName: 'Puxada alta com triângulo',
+          placeholderExerciseId: 'placeholder-custom',
+          workoutExerciseIds: [],
+          routineExerciseIds: [],
+          status: 'pending',
+          differenceCount: 6,
+          matchedExerciseId: null,
+          resolvedExerciseId: null,
+        },
+        {
+          key: 'remada-alta-na-maquina',
+          importedName: 'Remada alta na máquina',
+          placeholderExerciseId: 'placeholder-edited',
+          workoutExerciseIds: [],
+          routineExerciseIds: [],
+          status: 'edited',
+          differenceCount: 6,
+          matchedExerciseId: null,
+          resolvedExerciseId: 'placeholder-edited',
+        },
+      ],
+      backupRestore: {
+        envelope: {
+          version: 1,
+          exportedAt: '2026-08-09T10:00:00.000Z',
+          deviceId: 'device-1',
+          tables: {
+            exercises: [
+              createExerciseRow({
+                id: 'old-underhand-row',
+                slug: 'underhand-plate-loaded-high-row',
+                name: 'Remada alta supinada articulada',
+                is_custom: 0,
+              }),
+              createExerciseRow({
+                id: 'old-custom-pulldown',
+                slug: 'puxada-alta-com-triangulo',
+                name: 'Puxada alta com triângulo',
+                is_custom: 1,
+              }),
+              createExerciseRow({
+                id: 'old-machine-row',
+                slug: 'machine-high-row',
+                name: 'Remada alta na máquina',
+                is_custom: 0,
+              }),
+            ],
+          },
+        },
+        exerciseIdsByGroupKey: {
+          'remada-alta-supinada-articulada': ['old-underhand-row'],
+          'puxada-alta-com-triangulo': ['old-custom-pulldown'],
+          'remada-alta-na-maquina': ['old-machine-row'],
+        },
+      },
+    };
+    let currentSummary = summary;
+    (database.getFirstSync as jest.Mock).mockImplementation((sql: string, value?: string) => {
+      if (sql.includes('FROM import_jobs') && sql.includes('id = ?')) {
+        return {
+          id: value,
+          source_type: 'frog_backup_json',
+          file_name: 'frog-backup-v1.json',
+          status: 'pending_review',
+          summary_json: JSON.stringify(currentSummary),
+        };
+      }
+      if (
+        sql.includes('WHERE slug = ?') &&
+        sql.includes('is_custom = 0') &&
+        value === 'underhand-plate-loaded-row'
+      ) {
+        return createExerciseRow({
+          id: 'current-underhand-row',
+          slug: 'underhand-plate-loaded-row',
+          name: 'Remada supinada articulada',
+        });
+      }
+      if (sql.includes('SELECT * FROM exercises WHERE id = ?')) {
+        if (value === 'current-underhand-row') {
+          return createExerciseRow({
+            id: 'current-underhand-row',
+            slug: 'underhand-plate-loaded-row',
+            name: 'Remada supinada articulada',
+          });
+        }
+        return createExerciseRow({
+          id: value,
+          slug: `custom-${value}`,
+          name: 'Exercício importado',
+          is_custom: 1,
+        });
+      }
+      return null;
+    });
+    (database.runSync as jest.Mock).mockImplementation((sql: string, ...params: unknown[]) => {
+      if (String(sql).includes('UPDATE import_jobs')) {
+        currentSummary = JSON.parse(params[1] as string);
+      }
+    });
+
+    const review = getImportReview('pending-backup-review');
+
+    expect(review?.groups).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          key: 'remada-alta-supinada-articulada',
+          status: 'auto_matched',
+          matchedExerciseId: 'current-underhand-row',
+          resolvedExerciseId: 'current-underhand-row',
+        }),
+        expect.objectContaining({
+          key: 'puxada-alta-com-triangulo',
+          status: 'pending',
+          matchedExerciseId: null,
+          resolvedExerciseId: null,
+        }),
+        expect.objectContaining({
+          key: 'remada-alta-na-maquina',
+          status: 'edited',
+          resolvedExerciseId: 'placeholder-edited',
+        }),
+      ]),
+    );
+    expect(database.runSync).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE import_jobs'),
+      'pending_review',
+      expect.any(String),
+      expect.any(String),
+      'pending-backup-review',
+    );
+    expect(database.getFirstSync).not.toHaveBeenCalledWith(
+      expect.stringContaining('WHERE slug = ?'),
+      'machine-row',
     );
   });
 
@@ -3666,7 +4318,6 @@ describe('data transfer service', () => {
     });
     expect(database.runSync).toHaveBeenCalledWith(
       expect.stringContaining('UPDATE exercises'),
-      'remada-importada-ajustada',
       'Remada importada ajustada',
       'back',
       JSON.stringify(['biceps']),
@@ -3787,7 +4438,6 @@ describe('data transfer service', () => {
     });
     expect(database.runSync).toHaveBeenCalledWith(
       expect.stringContaining('UPDATE exercises'),
-      'rosca-importada-ajustada',
       'Rosca importada ajustada',
       'biceps',
       JSON.stringify(['forearms']),
@@ -3910,6 +4560,102 @@ describe('data transfer service', () => {
     );
   });
 
+  it('restores legacy exercise slugs directly to their canonical exercise ids', () => {
+    const summary = {
+      insertedCount: 7,
+      skippedCount: 0,
+      workoutIds: [],
+      routineIds: [],
+      routineExerciseIds: [],
+      placeholderExerciseIds: [],
+      exerciseGroups: [],
+      backupRestore: {
+        envelope: {
+          version: 1,
+          exportedAt: '2026-07-29T20:00:00.000Z',
+          deviceId: 'device-1',
+          tables: {
+            users: [{ id: 'user-from-backup' }],
+            exercises: [
+              createExerciseRow({
+                id: 'exercise-v-up-old',
+                slug: 'v-up-hold',
+                name: 'Abdominal em V isométrico',
+              }),
+              createExerciseRow({
+                id: 'exercise-v-up',
+                slug: 'v-up',
+                name: 'Abdominal em V',
+              }),
+            ],
+            workout_exercises: [{ id: 'we-v-up', exercise_id: 'exercise-v-up-old' }],
+            routine_exercises: [{ id: 're-v-up', exercise_id: 'exercise-v-up-old' }],
+            pr_records: [{ id: 'pr-v-up', exercise_id: 'exercise-v-up-old', metric: 'best_reps' }],
+            exercise_history_snapshots: [
+              { id: 'snapshot-v-up', exercise_id: 'exercise-v-up-old', total_reps: 40 },
+            ],
+            set_entries: [
+              {
+                id: 'set-v-up',
+                workout_exercise_id: 'we-v-up',
+                reps: 20,
+                duration_seconds: 45,
+              },
+            ],
+          },
+        },
+        exerciseIdsByGroupKey: {},
+      },
+    };
+
+    (database.getFirstSync as jest.Mock).mockImplementation((sql: string, value?: string) => {
+      if (sql.includes('FROM import_jobs') && sql.includes('id = ?')) {
+        return {
+          id: value,
+          source_type: 'frog_backup_json',
+          file_name: 'frog-backup-v1.json',
+          status: 'pending_review',
+          summary_json: JSON.stringify(summary),
+        };
+      }
+      return null;
+    });
+
+    saveImportReview('import-job-canonical-slugs', { allowUnresolved: false });
+
+    expect(insertRow).toHaveBeenCalledWith(
+      'exercises',
+      expect.objectContaining({ id: 'exercise-v-up', slug: 'v-up' }),
+    );
+    expect(insertRow).not.toHaveBeenCalledWith(
+      'exercises',
+      expect.objectContaining({ id: 'exercise-v-up-old' }),
+    );
+    for (const [tableName, rowId] of [
+      ['workout_exercises', 'we-v-up'],
+      ['routine_exercises', 're-v-up'],
+      ['pr_records', 'pr-v-up'],
+    ]) {
+      expect(insertRow).toHaveBeenCalledWith(
+        tableName,
+        expect.objectContaining({ id: rowId, exercise_id: 'exercise-v-up' }),
+      );
+    }
+    expect(insertRow).not.toHaveBeenCalledWith(
+      'exercise_history_snapshots',
+      expect.anything(),
+    );
+    expect(insertRow).toHaveBeenCalledWith(
+      'set_entries',
+      expect.objectContaining({
+        id: 'set-v-up',
+        workout_exercise_id: 'we-v-up',
+        reps: 20,
+        duration_seconds: 45,
+      }),
+    );
+  });
+
   it('saves edited backup exercises under the original backup exercise IDs', () => {
     const backupExercise = createExerciseRow({
       id: 'exercise-backup-remada',
@@ -3984,7 +4730,7 @@ describe('data transfer service', () => {
       'exercises',
       expect.objectContaining({
         id: 'exercise-backup-remada',
-        slug: 'remada-revisada',
+        slug: 'custom-exercise-backup-remada',
         name: 'Remada revisada',
         equipment: 'machine',
         instructions: 'Revisada antes da restauração.',
@@ -4401,7 +5147,7 @@ describe('data transfer service', () => {
     ]);
   });
 
-  it('marks exact Frogs workout exercise matches and points imported rows to the existing base exercise', () => {
+  it('keeps exact Frogs workout CSV name matches pending because the format has no trusted slug', () => {
     const existingExercise = createExerciseRow();
     (database.getAllSync as jest.Mock).mockImplementation((sql: string) => {
       if (sql === 'SELECT id FROM workouts') {
@@ -4456,13 +5202,13 @@ describe('data transfer service', () => {
     expect(summary.exerciseGroups).toEqual([
       expect.objectContaining({
         importedName: 'Supino reto',
-        status: 'matched',
+        status: 'pending',
         differenceCount: 0,
-        matchedExerciseId: 'exercise-existing-supino',
-        resolvedExerciseId: 'exercise-existing-supino',
+        matchedExerciseId: null,
+        resolvedExerciseId: null,
       }),
     ]);
-    expect(workoutExerciseInsert[12]).toBe('exercise-existing-supino');
+    expect(workoutExerciseInsert[12]).toBe(summary.exerciseGroups[0].placeholderExerciseId);
   });
 
   it('counts differences against the matching base exercise instead of imported occurrence count', () => {
@@ -4524,7 +5270,8 @@ describe('data transfer service', () => {
         importedName: 'Supino reto',
         status: 'pending',
         differenceCount: 1,
-        matchedExerciseId: 'exercise-existing-supino',
+        matchedExerciseId: null,
+        resolvedExerciseId: null,
         workoutExerciseIds: ['we-diff-1', 'we-diff-2'],
       }),
     ]);

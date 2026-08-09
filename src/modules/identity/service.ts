@@ -8,6 +8,7 @@ import {
   initializeDatabase,
   writeAuditLog,
 } from '@/src/shared/db/database';
+import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
 import { nowIso } from '@/src/shared/utils/date';
 import {
   DEFAULT_REST_TIMER_DISPLAY_FORMAT,
@@ -38,12 +39,23 @@ const profileSettingsSchema = z.object({
   reminderDays: z.array(z.number().int().min(1).max(7)).max(7),
 });
 
-export const bootstrapIdentity = () => {
+const bootstrapIdentityInternal = () => {
   initializeDatabase();
   return getIdentitySnapshot();
 };
 
-export const getIdentitySnapshot = () => {
+export const bootstrapIdentity = () =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'identity.bootstrap',
+      errorCode: 'identity_bootstrap_failed',
+    },
+    bootstrapIdentityInternal,
+    (snapshot) => ({ initialized: Boolean(snapshot.user) }),
+  );
+
+const getIdentitySnapshotInternal = () => {
   initializeDatabase();
 
   const user = getAppUser();
@@ -86,6 +98,22 @@ export const getIdentitySnapshot = () => {
   };
 };
 
+export const getIdentitySnapshot = () =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'identity.loadSnapshot',
+      errorCode: 'identity_snapshot_failed',
+      coalesce: true,
+    },
+    getIdentitySnapshotInternal,
+    (snapshot) => ({
+      hasNotifications: Boolean(snapshot.notifications),
+      hasPreferences: Boolean(snapshot.preferences),
+      hasUser: Boolean(snapshot.user),
+    }),
+  );
+
 const normalizeOnboardingRestSeconds = (value: number) => {
   if (!Number.isFinite(value)) {
     return ONBOARDING_DEFAULT_REST_SECONDS;
@@ -94,7 +122,7 @@ const normalizeOnboardingRestSeconds = (value: number) => {
   return Math.min(600, Math.max(15, Math.trunc(value)));
 };
 
-export const completeOnboarding = ({
+const completeOnboardingInternal = ({
   displayName,
   unitSystem,
   weekStartsOn,
@@ -158,7 +186,20 @@ export const completeOnboarding = ({
   });
 };
 
-export const updateProfile = ({
+export const completeOnboarding = (
+  input: Parameters<typeof completeOnboardingInternal>[0],
+) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'identity.completeOnboarding',
+      errorCode: 'complete_onboarding_failed',
+    },
+    () => completeOnboardingInternal(input),
+    () => ({ completed: true }),
+  );
+
+const updateProfileInternal = ({
   displayName,
   experienceLevel,
 }: {
@@ -184,7 +225,18 @@ export const updateProfile = ({
   });
 };
 
-export const updatePreferences = ({
+export const updateProfile = (input: Parameters<typeof updateProfileInternal>[0]) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'identity.updateProfile',
+      errorCode: 'update_profile_failed',
+    },
+    () => updateProfileInternal(input),
+    () => ({ updated: true }),
+  );
+
+const updatePreferencesInternal = ({
   defaultRestSeconds,
   keepAwake,
   restOverlayEnabled,
@@ -218,7 +270,20 @@ export const updatePreferences = ({
   });
 };
 
-export const saveLocalProfileSettings = (input: z.input<typeof profileSettingsSchema>) => {
+export const updatePreferences = (
+  input: Parameters<typeof updatePreferencesInternal>[0],
+) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'identity.updatePreferences',
+      errorCode: 'update_preferences_failed',
+    },
+    () => updatePreferencesInternal(input),
+    () => ({ updated: true }),
+  );
+
+const saveLocalProfileSettingsInternal = (input: z.input<typeof profileSettingsSchema>) => {
   const parsed = profileSettingsSchema.parse(input);
   const user = getAppUser();
   const preferences = getUserPreferences();
@@ -285,3 +350,14 @@ export const saveLocalProfileSettings = (input: z.input<typeof profileSettingsSc
 
   writeAuditLog('identity', user.id, 'local_settings_saved', parsed);
 };
+
+export const saveLocalProfileSettings = (input: z.input<typeof profileSettingsSchema>) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'identity.saveSettings',
+      errorCode: 'save_identity_settings_failed',
+    },
+    () => saveLocalProfileSettingsInternal(input),
+    () => ({ saved: true }),
+  );

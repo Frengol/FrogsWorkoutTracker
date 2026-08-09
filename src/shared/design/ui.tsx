@@ -81,7 +81,6 @@ export const AppScreen = ({
     viewportHeight,
     keyboardHeight,
     safeAreaBottom: insets.bottom,
-    screenName: measuredFocusScreenName ?? 'app-screen',
   });
 
   const handleScroll = useCallback(

@@ -12,14 +12,11 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { recordDiagnosticEvent } from '@/src/shared/diagnostics/service';
 import { useMeasuredFocusField } from '@/src/shared/design/measured-focus';
 
 const NUMERIC_INPUT_SCROLL_THRESHOLD = 12;
 
 type SeriesNumberInputProps = TextInputProps & {
-  diagnosticScreen: string;
-  diagnosticFieldId?: string;
   measuredFocusDisabled?: boolean;
   measuredFocusId?: string;
 };
@@ -28,8 +25,6 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
   (
     {
       defaultValue,
-      diagnosticFieldId,
-      diagnosticScreen,
       measuredFocusDisabled = false,
       measuredFocusId,
       onBlur,
@@ -53,8 +48,7 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
     const inputRef = useRef<TextInput | null>(null);
     const previousDefaultValueRef = useRef(defaultValue);
     const touchStartYRef = useRef<number | null>(null);
-    const didRecordMoveThresholdRef = useRef(false);
-    const fieldId = diagnosticFieldId ?? testID ?? 'series-number-input';
+    const didCrossMoveThresholdRef = useRef(false);
     const measuredField = useMeasuredFocusField({
       inputRef: ref,
       measuredFocusDisabled,
@@ -115,15 +109,9 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
       return () => clearTimeout(timeout);
     }, [isEditing]);
 
-    const recordTouchStart = (event: GestureResponderEvent) => {
+    const handleTouchStart = (event: GestureResponderEvent) => {
       touchStartYRef.current = event.nativeEvent.pageY;
-      didRecordMoveThresholdRef.current = false;
-      recordDiagnosticEvent({
-        type: 'numeric_input_touch_start',
-        screen: diagnosticScreen,
-        fieldId,
-        testID,
-      });
+      didCrossMoveThresholdRef.current = false;
       onTouchStart?.(event);
     };
 
@@ -134,27 +122,14 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
 
       inputRef.current?.blur();
       setIsEditing(false);
-      recordDiagnosticEvent({
-        type: 'numeric_input_edit_cancelled_by_drag',
-        screen: diagnosticScreen,
-        fieldId,
-        testID,
-      });
     };
 
-    const recordTouchMove = (event: GestureResponderEvent) => {
+    const handleTouchMove = (event: GestureResponderEvent) => {
       const touchStartY = touchStartYRef.current;
-      if (touchStartY != null && !didRecordMoveThresholdRef.current) {
+      if (touchStartY != null && !didCrossMoveThresholdRef.current) {
         const deltaY = event.nativeEvent.pageY - touchStartY;
         if (Math.abs(deltaY) >= NUMERIC_INPUT_SCROLL_THRESHOLD) {
-          didRecordMoveThresholdRef.current = true;
-          recordDiagnosticEvent({
-            type: 'numeric_input_touch_move_threshold',
-            screen: diagnosticScreen,
-            fieldId,
-            testID,
-            deltaY,
-          });
+          didCrossMoveThresholdRef.current = true;
           finishEditingAfterDrag();
         }
       }
@@ -171,7 +146,7 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
     );
 
     const activateEditing = () => {
-      if (didRecordMoveThresholdRef.current) {
+      if (didCrossMoveThresholdRef.current) {
         return;
       }
 
@@ -208,8 +183,8 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
         onPress={isEditing ? undefined : activateEditing}
         onResponderTerminationRequest={() => true}
         onStartShouldSetResponderCapture={() => false}
-        onTouchMove={recordTouchMove}
-        onTouchStart={recordTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchStart={handleTouchStart}
         style={[style as StyleProp<ViewStyle>, styles.displaySurface]}
         testID={testID}>
         {isEditing ? (
@@ -231,8 +206,8 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
             onMoveShouldSetResponderCapture={() => false}
             onResponderTerminationRequest={() => true}
             onStartShouldSetResponderCapture={() => false}
-            onTouchMove={recordTouchMove}
-            onTouchStart={recordTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchStart={handleTouchStart}
           />
         ) : (
           <View

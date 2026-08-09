@@ -20,7 +20,7 @@ Escolha a versão e acesse os links oficiais para baixar:
 ## Principais funcionalidades
 
 - **Timer de descanso com overlay** — durante o treino, se ativado, um timer aparece sobre a tela. Quando o tempo acaba, o app te envia uma notificação para voltar ao treino.
-- **Biblioteca com mais de 280 exercícios prontos.**
+- **Biblioteca com mais de 300 exercícios prontos.**
 - **Importação e exportação de uma ou múltiplas rotinas em formato JSON.**
 - **Compartilhamento de treinos individuais ou múltiplos treinos em CSV**
 - Importação de histórico do Hevy via arquivo CSV.

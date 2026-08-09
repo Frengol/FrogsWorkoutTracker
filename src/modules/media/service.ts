@@ -2,6 +2,10 @@ import { Directory, File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 
 import { createEntityBase, database, writeAuditLog } from '@/src/shared/db/database';
+import {
+  runDiagnosticAsyncOperation,
+  runDiagnosticOperation,
+} from '@/src/shared/diagnostics/service';
 import { WorkoutMedia } from '@/src/shared/types/domain';
 import { nowIso } from '@/src/shared/utils/date';
 
@@ -112,7 +116,7 @@ const persistAsset = async (workoutId: string, asset: ImagePicker.ImagePickerAss
   });
 };
 
-export const listWorkoutMedia = (workoutId: string) =>
+const listWorkoutMediaInternal = (workoutId: string) =>
   database
     .getAllSync<Record<string, unknown>>(
       'SELECT * FROM workout_media WHERE workout_id = ? AND deleted_at IS NULL ORDER BY created_at DESC',
@@ -120,7 +124,19 @@ export const listWorkoutMedia = (workoutId: string) =>
     )
     .map(mapWorkoutMediaRow);
 
-export const pickWorkoutMediaFromLibrary = async (workoutId: string) => {
+export const listWorkoutMedia = (workoutId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'media.listWorkout',
+      entity: { kind: 'workout', id: workoutId },
+      coalesce: true,
+    },
+    () => listWorkoutMediaInternal(workoutId),
+    (items) => ({ itemCount: items.length }),
+  );
+
+const pickWorkoutMediaFromLibraryInternal = async (workoutId: string) => {
   const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
   if (!permission.granted) {
     throw new Error('Permissao da galeria negada.');
@@ -143,7 +159,19 @@ export const pickWorkoutMediaFromLibrary = async (workoutId: string) => {
   return result.assets.length;
 };
 
-export const captureWorkoutPhoto = async (workoutId: string) => {
+export const pickWorkoutMediaFromLibrary = (workoutId: string) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'media.pickLibrary',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'media_library_pick_failed',
+    },
+    () => pickWorkoutMediaFromLibraryInternal(workoutId),
+    (itemCount) => ({ itemCount }),
+  );
+
+const captureWorkoutPhotoInternal = async (workoutId: string) => {
   const permission = await ImagePicker.requestCameraPermissionsAsync();
   if (!permission.granted) {
     throw new Error('Permissao da camera negada.');
@@ -163,7 +191,19 @@ export const captureWorkoutPhoto = async (workoutId: string) => {
   return 1;
 };
 
-export const removeWorkoutMedia = async (mediaId: string) => {
+export const captureWorkoutPhoto = (workoutId: string) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'media.capturePhoto',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'media_camera_capture_failed',
+    },
+    () => captureWorkoutPhotoInternal(workoutId),
+    (itemCount) => ({ itemCount }),
+  );
+
+const removeWorkoutMediaInternal = async (mediaId: string) => {
   const media = database.getFirstSync<Record<string, unknown>>('SELECT * FROM workout_media WHERE id = ? LIMIT 1', mediaId);
   if (!media) {
     return false;
@@ -191,6 +231,18 @@ export const removeWorkoutMedia = async (mediaId: string) => {
   return true;
 };
 
+export const removeWorkoutMedia = (mediaId: string) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'media.remove',
+      entity: { kind: 'media', id: mediaId },
+      errorCode: 'media_remove_failed',
+    },
+    () => removeWorkoutMediaInternal(mediaId),
+    (removed) => ({ removed }),
+  );
+
 const walkDirectory = (directory: Directory): File[] => {
   if (!directory.exists) {
     return [];
@@ -205,7 +257,7 @@ const walkDirectory = (directory: Directory): File[] => {
   });
 };
 
-export const cleanupOrphanWorkoutMedia = async () => {
+const cleanupOrphanWorkoutMediaInternal = async () => {
   const rows = database.getAllSync<Record<string, unknown>>('SELECT * FROM workout_media');
   let removedCount = 0;
 
@@ -244,9 +296,31 @@ export const cleanupOrphanWorkoutMedia = async () => {
   return removedCount;
 };
 
-export const clearAllWorkoutMediaFiles = async () => {
+export const cleanupOrphanWorkoutMedia = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'media.cleanupOrphans',
+      errorCode: 'media_cleanup_failed',
+    },
+    cleanupOrphanWorkoutMediaInternal,
+    (removedCount) => ({ removedCount }),
+  );
+
+const clearAllWorkoutMediaFilesInternal = async () => {
   const root = ensureMediaRoot();
   if (root.exists) {
     root.delete();
   }
 };
+
+export const clearAllWorkoutMediaFiles = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'media.clearAll',
+      errorCode: 'media_clear_all_failed',
+    },
+    clearAllWorkoutMediaFilesInternal,
+    () => ({ cleared: true }),
+  );

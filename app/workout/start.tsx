@@ -2,13 +2,14 @@ import { router } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { listRoutines } from '@/src/modules/routines/service';
-import { startEmptyWorkout, startRoutineWorkout } from '@/src/modules/workouts/service';
+import { useWorkoutStartFlow } from '@/src/modules/workouts/start-workout-flow';
 import { AppScreen, Card, PrimaryButton, ScreenHeader, SecondaryButton } from '@/src/shared/design/ui';
 import { routes } from '@/src/shared/navigation/routes';
 import { colors, spacing, typography } from '@/src/shared/design/tokens';
 
 export default function WorkoutStartScreen() {
   const routines = listRoutines();
+  const { startEmpty, startRoutine } = useWorkoutStartFlow();
   const handleBack = () => {
     if (router.canGoBack()) {
       router.back();
@@ -34,8 +35,13 @@ export default function WorkoutStartScreen() {
           <PrimaryButton
             label="Treino rápido"
             onPress={() => {
-              const workoutId = startEmptyWorkout();
-              router.replace(routes.workout.live(workoutId));
+              startEmpty()
+                .then((workoutId) => {
+                  if (workoutId) {
+                    router.replace(routes.workout.live(workoutId));
+                  }
+                })
+                .catch(() => undefined);
             }}
             style={{ flex: 1 }}
             testID="btn-workout-start-empty"
@@ -60,10 +66,13 @@ export default function WorkoutStartScreen() {
             <PrimaryButton
               label="Iniciar"
               onPress={() => {
-                const workoutId = startRoutineWorkout(routine.id);
-                if (workoutId) {
-                  router.replace(routes.workout.live(workoutId));
-                }
+                startRoutine(routine.id)
+                  .then((workoutId) => {
+                    if (workoutId) {
+                      router.replace(routes.workout.live(workoutId));
+                    }
+                  })
+                  .catch(() => undefined);
               }}
               style={{ flex: 1 }}
               testID={`btn-workout-start-routine-${routine.id}`}

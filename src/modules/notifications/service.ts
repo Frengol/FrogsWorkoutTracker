@@ -3,6 +3,12 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import { getNotificationPreferences, writeAuditLog } from '@/src/shared/db/database';
+import {
+  recordDiagnosticError,
+  recordDiagnosticEvent,
+  runDiagnosticAsyncOperation,
+  runDiagnosticOperation,
+} from '@/src/shared/diagnostics/service';
 import { NotificationTarget, isNotificationTarget, resolveNotificationTarget } from '@/src/shared/navigation/routes';
 
 const CHANNEL_ID = 'frog-local';
@@ -134,6 +140,12 @@ const cancelByKind = async (kind: string) => {
       throw new Error('Não foi possível cancelar todos os agendamentos antigos.');
     }
   } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'notifications.resetScheduledQueue',
+      code: 'scheduled_queue_read_or_cancel_failed',
+      error,
+    });
     await Notifications.cancelAllScheduledNotificationsAsync();
     writeAuditLog('notifications', kind, 'scheduled_notifications_reset', {
       reason: error instanceof Error ? error.message : 'unknown',
@@ -141,7 +153,7 @@ const cancelByKind = async (kind: string) => {
   }
 };
 
-export const initializeLocalNotifications = async () => {
+const initializeLocalNotificationsInternal = async () => {
   if (initialized) {
     return;
   }
@@ -159,7 +171,18 @@ export const initializeLocalNotifications = async () => {
   initialized = true;
 };
 
-export const registerNotificationResponseListener = () => {
+export const initializeLocalNotifications = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'notifications.initialize',
+      errorCode: 'notifications_initialize_failed',
+    },
+    initializeLocalNotificationsInternal,
+    () => ({ initialized: true }),
+  );
+
+const registerNotificationResponseListenerInternal = () => {
   if (responseListener) {
     return () => undefined;
   }
@@ -177,7 +200,18 @@ export const registerNotificationResponseListener = () => {
   };
 };
 
-export const syncWorkoutReminderNotifications = async () => {
+export const registerNotificationResponseListener = () =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'notifications.registerResponseListener',
+      errorCode: 'notification_response_listener_failed',
+    },
+    registerNotificationResponseListenerInternal,
+    () => ({ registered: true }),
+  );
+
+const syncWorkoutReminderNotificationsInternal = async () => {
   await initializeLocalNotifications();
   await cancelByKind(REMINDER_KIND);
 
@@ -229,6 +263,16 @@ export const syncWorkoutReminderNotifications = async () => {
     throw new Error('Não foi possível agendar os lembretes.');
   }
 
+  if (failedWeekdays.length > 0) {
+    recordDiagnosticEvent({
+      scope: 'service',
+      operation: 'notifications.syncReminders.partial',
+      phase: 'state',
+      level: 'warn',
+      detail: { failedCount: failedWeekdays.length, scheduledCount: scheduledIds.length },
+    });
+  }
+
   writeAuditLog('notifications', REMINDER_KIND, 'reminders_synced', {
     scheduledIds,
     reminderDays: snapshot.reminderDays,
@@ -237,7 +281,18 @@ export const syncWorkoutReminderNotifications = async () => {
   return scheduledIds.length;
 };
 
-export const scheduleRestTimerNotification = async (
+export const syncWorkoutReminderNotifications = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'notifications.syncReminders',
+      errorCode: 'notification_reminder_sync_failed',
+    },
+    syncWorkoutReminderNotificationsInternal,
+    (scheduledCount) => ({ scheduledCount }),
+  );
+
+const scheduleRestTimerNotificationInternal = async (
   seconds: number,
   target: NotificationTarget = { routeKey: 'workoutStart' },
 ) => {
@@ -264,7 +319,21 @@ export const scheduleRestTimerNotification = async (
   return identifier;
 };
 
-export const dismissLatestRestTimerEndedNotification = async () => {
+export const scheduleRestTimerNotification = (
+  seconds: number,
+  target: NotificationTarget = { routeKey: 'workoutStart' },
+) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'notifications.scheduleRest',
+      errorCode: 'schedule_rest_notification_failed',
+    },
+    () => scheduleRestTimerNotificationInternal(seconds, target),
+    (identifier) => ({ scheduled: identifier !== null }),
+  );
+
+const dismissLatestRestTimerEndedNotificationInternal = async () => {
   const identifier = latestRestTimerEndedNotificationId;
   if (!identifier) {
     return;
@@ -273,12 +342,29 @@ export const dismissLatestRestTimerEndedNotification = async () => {
   latestRestTimerEndedNotificationId = null;
   try {
     await Notifications.dismissNotificationAsync(identifier);
-  } catch {
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'notifications.dismissDeliveredRest',
+      code: 'dismiss_delivered_rest_failed',
+      error,
+    });
     // Best-effort cleanup: stale delivered notifications must not block the next rest alert.
   }
 };
 
-export const sendRestTimerEndedNotification = async (
+export const dismissLatestRestTimerEndedNotification = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'notifications.dismissDeliveredRest',
+      errorCode: 'dismiss_delivered_rest_failed',
+    },
+    dismissLatestRestTimerEndedNotificationInternal,
+    () => ({ completed: true }),
+  );
+
+const sendRestTimerEndedNotificationInternal = async (
   target: NotificationTarget = { routeKey: 'workoutStart' },
 ) => {
   await initializeLocalNotifications();
@@ -303,7 +389,20 @@ export const sendRestTimerEndedNotification = async (
   return identifier;
 };
 
-export const cancelScheduledNotification = async (identifier: string | null | undefined) => {
+export const sendRestTimerEndedNotification = (
+  target: NotificationTarget = { routeKey: 'workoutStart' },
+) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'notifications.sendRestEnded',
+      errorCode: 'send_rest_ended_notification_failed',
+    },
+    () => sendRestTimerEndedNotificationInternal(target),
+    (identifier) => ({ sent: identifier !== null }),
+  );
+
+const cancelScheduledNotificationInternal = async (identifier: string | null | undefined) => {
   if (!identifier) {
     return;
   }
@@ -311,7 +410,18 @@ export const cancelScheduledNotification = async (identifier: string | null | un
   await Notifications.cancelScheduledNotificationAsync(identifier);
 };
 
-export const sendPrNotification = async (
+export const cancelScheduledNotification = (identifier: string | null | undefined) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'notifications.cancelScheduled',
+      errorCode: 'cancel_scheduled_notification_failed',
+    },
+    () => cancelScheduledNotificationInternal(identifier),
+    () => ({ canceled: Boolean(identifier) }),
+  );
+
+const sendPrNotificationInternal = async (
   message: string,
   target: NotificationTarget = { routeKey: 'progress' },
 ) => {
@@ -338,3 +448,17 @@ export const sendPrNotification = async (
     trigger: null,
   });
 };
+
+export const sendPrNotification = (
+  message: string,
+  target: NotificationTarget = { routeKey: 'progress' },
+) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'notifications.sendPr',
+      errorCode: 'send_pr_notification_failed',
+    },
+    () => sendPrNotificationInternal(message, target),
+    (identifier) => ({ sent: identifier !== null }),
+  );

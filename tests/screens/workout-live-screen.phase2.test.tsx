@@ -440,10 +440,7 @@ describe('LiveWorkoutScreen phase 2', () => {
     expect(recordDiagnosticAction).toHaveBeenCalledWith(
       'workout-live',
       'pr-feedback-show',
-      expect.objectContaining({
-        hasActiveRest: true,
-        scrollOffset: 480,
-      }),
+      { hasActiveRest: true },
     );
   });
 
@@ -481,10 +478,7 @@ describe('LiveWorkoutScreen phase 2', () => {
     expect(recordDiagnosticAction).toHaveBeenCalledWith(
       'workout-live',
       'pr-feedback-hide',
-      expect.objectContaining({
-        hasActiveRest: true,
-        scrollOffset: 480,
-      }),
+      { hasActiveRest: true },
     );
   });
 

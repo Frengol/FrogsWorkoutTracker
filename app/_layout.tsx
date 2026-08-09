@@ -1,6 +1,7 @@
 import { ThemeProvider } from '@react-navigation/native';
-import { Stack } from 'expo-router';
+import { ErrorBoundary as ExpoRouterErrorBoundary, Stack, type ErrorBoundaryProps } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
 import 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
@@ -8,6 +9,21 @@ import { AppBootstrapProvider } from '@/src/shared/config/app-bootstrap';
 import { RestOverlayController } from '@/src/shared/config/rest-overlay-controller';
 import { AppDialogProvider } from '@/src/shared/design/app-dialog';
 import { navigationTheme } from '@/src/shared/design/theme';
+import { DiagnosticRuntimeObserver } from '@/src/shared/diagnostics/runtime';
+import { recordDiagnosticError } from '@/src/shared/diagnostics/service';
+
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  useEffect(() => {
+    recordDiagnosticError({
+      scope: 'app',
+      operation: 'app.reactError',
+      code: 'react_render_error',
+      error,
+    });
+  }, [error]);
+
+  return <ExpoRouterErrorBoundary error={error} retry={retry} />;
+}
 
 export default function RootLayout() {
   return (
@@ -32,6 +48,7 @@ export default function RootLayout() {
               <Stack.Screen name="reports/monthly" />
               <Stack.Screen name="reports/yearly" />
             </Stack>
+            <DiagnosticRuntimeObserver />
             <RestOverlayController />
             <StatusBar style="light" />
           </AppDialogProvider>

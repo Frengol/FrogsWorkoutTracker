@@ -101,7 +101,6 @@ describe('measured focus hooks', () => {
       viewportHeight: 900,
       keyboardHeight,
       safeAreaBottom: 0,
-      screenName: 'unit-list',
     });
 
     useEffect(() => {
@@ -125,7 +124,6 @@ describe('measured focus hooks', () => {
       viewportHeight: 900,
       keyboardHeight,
       safeAreaBottom: 0,
-      screenName: 'unit-scroll-view',
     });
 
     useEffect(() => {
@@ -236,7 +234,7 @@ describe('measured focus hooks', () => {
     expect(scrollTo).toHaveBeenCalledTimes(1);
   });
 
-  it('suppresses recalculated targets for the same field until the pending offset is confirmed', () => {
+  it('suppresses recalculated targets without emitting positioning diagnostics', () => {
     jest.useFakeTimers();
     process.env.EXPO_PUBLIC_FROGS_DIAGNOSTICS = '1';
     let api!: ListFocusApi;
@@ -266,14 +264,7 @@ describe('measured focus hooks', () => {
     });
 
     expect(scrollToOffset).toHaveBeenCalledTimes(1);
-    expect(getDiagnosticEvents()).toContainEqual(
-      expect.objectContaining({
-        type: 'suppressed_pending_scroll',
-        screen: 'unit-list',
-        fieldId: 'field',
-        pendingOffset: firstTarget,
-      }),
-    );
+    expect(getDiagnosticEvents()).toEqual([]);
   });
 
   it('cancels stale zero-keyboard reveals when the keyboard opens', () => {
@@ -299,14 +290,7 @@ describe('measured focus hooks', () => {
       jest.runOnlyPendingTimers();
     });
 
-    const zeroKeyboardMeasures = getDiagnosticEvents().filter(
-      (event) => event.type === 'measure' && event.fieldId === 'field' && event.keyboardHeight === 0,
-    );
-    const openKeyboardMeasures = getDiagnosticEvents().filter(
-      (event) => event.type === 'measure' && event.fieldId === 'field' && event.keyboardHeight === 320,
-    );
     expect(scrollToOffset).toHaveBeenCalledTimes(1);
-    expect(zeroKeyboardMeasures).toHaveLength(1);
-    expect(openKeyboardMeasures).toHaveLength(1);
+    expect(getDiagnosticEvents()).toEqual([]);
   });
 });

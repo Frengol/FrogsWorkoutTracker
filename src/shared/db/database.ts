@@ -1,11 +1,17 @@
 import { openDatabaseSync } from 'expo-sqlite';
 
+import { migrateLegacyExerciseCatalog } from '@/src/modules/exercises/catalog-migration';
 import { exerciseCatalog } from '@/src/shared/content/library-content';
+import {
+  recordDiagnosticError,
+  recordDiagnosticEvent,
+  setDiagnosticContext,
+} from '@/src/shared/diagnostics/service';
 import { createDeviceId, createId } from '@/src/shared/utils/id';
 import { nowIso } from '@/src/shared/utils/date';
 
 const DB_NAME = 'frog-workout-tracker.db';
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 
 const db = openDatabaseSync(DB_NAME);
 
@@ -694,6 +700,10 @@ const migrateToV14 = () => {
   });
 };
 
+const migrateToV15 = () => {
+  migrateLegacyExerciseCatalog(db, nowIso());
+};
+
 const ensureDeviceId = () => {
   const existing = getMeta('device_id');
   if (existing) {
@@ -801,9 +811,12 @@ const seedUser = (originDeviceId: string) => {
   );
 };
 
-const syncSeedExercises = (originDeviceId: string) => {
+export const syncExerciseCatalogWithinTransaction = (originDeviceId: string) => {
   exerciseCatalog.forEach((seed) => {
-    const existing = db.getFirstSync<{ id: string }>('SELECT id FROM exercises WHERE slug = ? LIMIT 1', seed.slug);
+    const existing = db.getFirstSync<{ id: string }>(
+      'SELECT id FROM exercises WHERE slug = ? AND is_custom = 0 LIMIT 1',
+      seed.slug,
+    );
 
     if (existing?.id) {
       db.runSync(
@@ -818,7 +831,7 @@ const syncSeedExercises = (originDeviceId: string) => {
             instructions = ?,
             updated_at = ?,
             deleted_at = NULL
-          WHERE id = ?
+          WHERE id = ? AND is_custom = 0
         `,
         seed.name,
         seed.muscleGroup,
@@ -862,14 +875,55 @@ const syncSeedExercises = (originDeviceId: string) => {
   });
 };
 
-export const initializeDatabase = () => {
-  if (initialized) {
-    return;
+const syncSeedExercises = (originDeviceId: string) => {
+  const startedAt = Date.now();
+  recordDiagnosticEvent({
+    scope: 'database',
+    operation: 'database.catalogSync.begin',
+    phase: 'start',
+  });
+  db.execSync('BEGIN IMMEDIATE TRANSACTION');
+
+  try {
+    syncExerciseCatalogWithinTransaction(originDeviceId);
+    db.execSync('COMMIT');
+    recordDiagnosticEvent({
+      scope: 'database',
+      operation: 'database.catalogSync.commit',
+      phase: 'success',
+      detail: {
+        durationMs: Math.max(0, Date.now() - startedAt),
+        exerciseCount: exerciseCatalog.length,
+      },
+    });
+  } catch (error) {
+    db.execSync('ROLLBACK');
+    recordDiagnosticError({
+      scope: 'database',
+      operation: 'database.catalogSync.rollback',
+      code: 'catalog_sync_failed',
+      error,
+      detail: { durationMs: Math.max(0, Date.now() - startedAt) },
+    });
+    throw error;
+  }
+};
+
+const migrateDatabase = () => {
+  const fromVersion = getSchemaVersion();
+  if (fromVersion >= SCHEMA_VERSION) {
+    return false;
   }
 
-  createTables();
+  const startedAt = Date.now();
+  recordDiagnosticEvent({
+    scope: 'database',
+    operation: 'database.migrations.begin',
+    phase: 'start',
+    detail: { fromVersion, toVersion: SCHEMA_VERSION },
+  });
 
-  if (getSchemaVersion() < SCHEMA_VERSION) {
+  try {
     if (getSchemaVersion() < 2) {
       migrateToV2();
     }
@@ -921,18 +975,83 @@ export const initializeDatabase = () => {
     if (getSchemaVersion() < 14) {
       migrateToV14();
     }
+
+    if (getSchemaVersion() < 15) {
+      migrateToV15();
+    }
+
+    recordDiagnosticEvent({
+      scope: 'database',
+      operation: 'database.migrations.commit',
+      phase: 'success',
+      detail: {
+        durationMs: Math.max(0, Date.now() - startedAt),
+        fromVersion,
+        toVersion: getSchemaVersion(),
+      },
+    });
+    return true;
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'database',
+      operation: 'database.migrations.rollback',
+      code: 'database_migration_failed',
+      error,
+      detail: {
+        durationMs: Math.max(0, Date.now() - startedAt),
+        fromVersion,
+        toVersion: SCHEMA_VERSION,
+      },
+    });
+    throw error;
+  }
+};
+
+export const initializeDatabase = () => {
+  if (initialized) {
+    return;
   }
 
-  db.execSync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  const startedAt = Date.now();
+  recordDiagnosticEvent({
+    scope: 'database',
+    operation: 'database.initialize',
+    phase: 'start',
+  });
 
-  const originDeviceId = ensureDeviceId();
-  const hasUsers = db.getFirstSync<{ count: number }>('SELECT COUNT(*) AS count FROM users');
-  if ((hasUsers?.count ?? 0) === 0) {
-    seedUser(originDeviceId);
+  try {
+    createTables();
+    const migrated = migrateDatabase();
+    const originDeviceId = ensureDeviceId();
+    const hasUsers = db.getFirstSync<{ count: number }>('SELECT COUNT(*) AS count FROM users');
+    if ((hasUsers?.count ?? 0) === 0) {
+      seedUser(originDeviceId);
+    }
+
+    syncSeedExercises(originDeviceId);
+    const schemaVersion = getSchemaVersion();
+    setDiagnosticContext({ schemaVersion });
+    initialized = true;
+    recordDiagnosticEvent({
+      scope: 'database',
+      operation: 'database.initialize',
+      phase: 'success',
+      detail: {
+        durationMs: Math.max(0, Date.now() - startedAt),
+        migrated,
+        schemaVersion,
+      },
+    });
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'database',
+      operation: 'database.initialize',
+      code: 'database_initialize_failed',
+      error,
+      detail: { durationMs: Math.max(0, Date.now() - startedAt) },
+    });
+    throw error;
   }
-
-  syncSeedExercises(originDeviceId);
-  initialized = true;
 };
 
 export const database = db;
@@ -941,18 +1060,69 @@ export const getDeviceId = () => ensureDeviceId();
 
 export const createEntityBase = () => createBase(ensureDeviceId());
 
-export const runInTransaction = <T>(callback: () => T) => {
-  database.execSync('BEGIN IMMEDIATE TRANSACTION');
+export type DatabaseTransactionOptions = {
+  operation: string;
+  mode?: 'deferred' | 'immediate';
+  errorCode?: string;
+};
+
+export function runInTransaction<T>(callback: () => T): T;
+export function runInTransaction<T>(options: DatabaseTransactionOptions, callback: () => T): T;
+export function runInTransaction<T>(
+  optionsOrCallback: DatabaseTransactionOptions | (() => T),
+  providedCallback?: () => T,
+) {
+  const legacyCall = typeof optionsOrCallback === 'function';
+  const options = legacyCall
+    ? { operation: 'database.transaction', mode: 'immediate' as const }
+    : optionsOrCallback;
+  const callback = legacyCall ? optionsOrCallback : providedCallback;
+
+  if (!callback) {
+    throw new Error('Transaction callback is required.');
+  }
+
+  const immediate = options.mode !== 'deferred';
+  const startedAt = Date.now();
+  let transactionStarted = false;
+  recordDiagnosticEvent({
+    scope: 'database',
+    operation: `${options.operation}.begin`,
+    phase: 'start',
+    detail: { immediate },
+  });
 
   try {
+    database.execSync(immediate ? 'BEGIN IMMEDIATE TRANSACTION' : 'BEGIN TRANSACTION');
+    transactionStarted = true;
     const result = callback();
     database.execSync('COMMIT');
+    recordDiagnosticEvent({
+      scope: 'database',
+      operation: `${options.operation}.commit`,
+      phase: 'success',
+      detail: { durationMs: Math.max(0, Date.now() - startedAt), immediate },
+    });
     return result;
   } catch (error) {
-    database.execSync('ROLLBACK');
+    if (transactionStarted) {
+      try {
+        database.execSync('ROLLBACK');
+      } catch {
+        // Preserve and report the original operation failure.
+      }
+    }
+
+    recordDiagnosticError({
+      scope: 'database',
+      operation: `${options.operation}.rollback`,
+      code: options.errorCode ?? 'database_transaction_failed',
+      error,
+      detail: { durationMs: Math.max(0, Date.now() - startedAt), immediate },
+    });
     throw error;
   }
-};
+}
 
 export const getTableRows = (tableName: string) =>
   database.getAllSync<Record<string, unknown>>(`SELECT * FROM ${assertTableName(tableName)}`);
@@ -1074,7 +1244,7 @@ export const resetSeededDatabase = () => {
     });
 
     seedUser(originDeviceId);
-    syncSeedExercises(originDeviceId);
+    syncExerciseCatalogWithinTransaction(originDeviceId);
 
     database.execSync('COMMIT');
   } catch (error) {
@@ -1109,4 +1279,10 @@ export const writeAuditLog = (entityType: string, entityId: string, action: stri
     action,
     JSON.stringify(payload),
   );
+  recordDiagnosticEvent({
+    scope: 'database',
+    operation: `audit.${entityType}.${action}`,
+    phase: 'success',
+    entity: { kind: entityType, id: entityId },
+  });
 };

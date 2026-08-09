@@ -2,7 +2,7 @@
   "expo": {
     "name": "Frogs Workout Tracker",
     "slug": "frog-workout-tracker",
-    "version": "0.1.8-beta",
+    "version": "0.1.9-beta",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "frogworkouttracker",
@@ -14,7 +14,7 @@
       "bundleIdentifier": "com.frogworkouttracker.app"
     },
     "android": {
-      "versionCode": 8,
+      "versionCode": 9,
       "package": "com.frogworkouttracker.app",
       "adaptiveIcon": {
         "backgroundColor": "#0F1C2C",

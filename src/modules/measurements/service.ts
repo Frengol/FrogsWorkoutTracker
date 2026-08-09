@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { database, createEntityBase, getAppUser, writeAuditLog } from '@/src/shared/db/database';
+import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
 import { AnalyticsPeriod, BodyMeasurement } from '@/src/shared/types/domain';
 import { nowIso } from '@/src/shared/utils/date';
 import { getPeriodWindow } from '@/src/modules/progress/analytics';
@@ -40,7 +41,7 @@ const mapMeasurementRow = (row: Record<string, unknown>): BodyMeasurement => ({
   note: row.note == null ? null : String(row.note),
 });
 
-export const listBodyMeasurements = (period: AnalyticsPeriod = 'all') => {
+const listBodyMeasurementsInternal = (period: AnalyticsPeriod = 'all') => {
   const window = getPeriodWindow(period);
   const rows = window.startDayKey
     ? database.getAllSync<Record<string, unknown>>(
@@ -64,7 +65,20 @@ export const listBodyMeasurements = (period: AnalyticsPeriod = 'all') => {
   return rows.map(mapMeasurementRow);
 };
 
-export const listBodyMeasurementsWithContext = (period: AnalyticsPeriod = 'all') => {
+export const listBodyMeasurements = (period: AnalyticsPeriod = 'all') =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'measurements.list',
+      errorCode: 'list_measurements_failed',
+      coalesce: true,
+      detail: { period },
+    },
+    () => listBodyMeasurementsInternal(period),
+    (measurements) => ({ resultCount: measurements.length }),
+  );
+
+const listBodyMeasurementsWithContextInternal = (period: AnalyticsPeriod = 'all') => {
   const window = getPeriodWindow(period);
   const params = window.startDayKey ? [window.startDayKey, window.endDayKey] : [];
   const rows = database.getAllSync<{
@@ -101,7 +115,20 @@ export const listBodyMeasurementsWithContext = (period: AnalyticsPeriod = 'all')
   return rows.map(mapMeasurementRow);
 };
 
-export const getBodyMeasurement = (measurementId: string) => {
+export const listBodyMeasurementsWithContext = (period: AnalyticsPeriod = 'all') =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'measurements.listTimeline',
+      errorCode: 'list_measurement_timeline_failed',
+      coalesce: true,
+      detail: { period },
+    },
+    () => listBodyMeasurementsWithContextInternal(period),
+    (measurements) => ({ resultCount: measurements.length }),
+  );
+
+const getBodyMeasurementInternal = (measurementId: string) => {
   const row = database.getFirstSync<Record<string, unknown>>(
     `
       SELECT *
@@ -115,7 +142,20 @@ export const getBodyMeasurement = (measurementId: string) => {
   return row ? mapMeasurementRow(row) : null;
 };
 
-export const saveBodyMeasurement = (
+export const getBodyMeasurement = (measurementId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'measurements.load',
+      entity: { kind: 'measurement', id: measurementId },
+      errorCode: 'load_measurement_failed',
+      coalesce: true,
+    },
+    () => getBodyMeasurementInternal(measurementId),
+    (measurement) => ({ found: Boolean(measurement) }),
+  );
+
+const saveBodyMeasurementInternal = (
   input: z.input<typeof bodyMeasurementSchema>,
   measurementId?: string,
 ) => {
@@ -182,14 +222,49 @@ export const saveBodyMeasurement = (
   return base.id;
 };
 
-export const createQuickWeightEntry = (weightKg: number) =>
-  saveBodyMeasurement({
-    recordedAt: nowIso(),
-    weightKg,
-    note: null,
-  });
+export const saveBodyMeasurement = (
+  input: z.input<typeof bodyMeasurementSchema>,
+  measurementId?: string,
+) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'measurements.save',
+      entity: measurementId ? { kind: 'measurement', id: measurementId } : undefined,
+      errorCode: 'save_measurement_failed',
+      detail: { editing: Boolean(measurementId) },
+    },
+    () => saveBodyMeasurementInternal(input, measurementId),
+    () => ({ saved: true }),
+  );
 
-export const deleteBodyMeasurement = (measurementId: string) => {
-  database.runSync('DELETE FROM body_measurements WHERE id = ?', measurementId);
-  writeAuditLog('body_measurement', measurementId, 'deleted', {});
-};
+export const createQuickWeightEntry = (weightKg: number) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'measurements.saveQuickWeight',
+      errorCode: 'save_quick_weight_failed',
+    },
+    () =>
+      saveBodyMeasurement({
+        recordedAt: nowIso(),
+        weightKg,
+        note: null,
+      }),
+    () => ({ saved: true }),
+  );
+
+export const deleteBodyMeasurement = (measurementId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'measurements.delete',
+      entity: { kind: 'measurement', id: measurementId },
+      errorCode: 'delete_measurement_failed',
+    },
+    () => {
+      database.runSync('DELETE FROM body_measurements WHERE id = ?', measurementId);
+      writeAuditLog('body_measurement', measurementId, 'deleted', {});
+    },
+    () => ({ deleted: true }),
+  );

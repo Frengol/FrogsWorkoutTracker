@@ -427,17 +427,16 @@ export default function ImportReviewScreen() {
         const isReopened = reopenedGroupKeys.includes(group.key);
         const showCompletedOverlay = isCompleted && !isEditing && !isReopened;
         const resolvedName = group.resolvedExercise?.name ?? group.placeholderExercise?.name ?? group.importedName;
-        const differenceCount = group.differenceCount ?? group.workoutExerciseIds.length + (group.routineExerciseIds?.length ?? 0);
 
         return (
           <Card key={group.key} style={styles.exerciseCard} testID={`card-import-review-${group.key}`}>
             <Text style={styles.exerciseTitle}>{group.importedName}</Text>
             <Text style={[styles.exerciseSubtitle, isMatched ? styles.matchedSubtitle : null]}>
               {isMatched
-                ? '0 ocorrências para revisar - exercício encontrado na base'
+                ? 'Exercício encontrado na base'
                 : isCompleted
                   ? `Usando: ${resolvedName}`
-                  : `${differenceCount} ocorrência(s) para revisar`}
+                  : 'Revisão necessária'}
             </Text>
 
             {!isEditing && !showCompletedOverlay ? (

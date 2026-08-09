@@ -1,7 +1,10 @@
 import { z } from 'zod';
 
+import { buildCustomExerciseSlug } from '@/src/modules/exercises/catalog-migration';
 import { equipmentOptions, modalityOptions, muscleGroups } from '@/src/modules/exercises/constants';
+import { exerciseCatalog } from '@/src/shared/content/library-content';
 import { createEntityBase, database, mapExerciseRow, writeAuditLog } from '@/src/shared/db/database';
+import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
 import { CustomExerciseDraft, Equipment, Exercise, ExerciseModality, MuscleGroup } from '@/src/shared/types/domain';
 import { nowIso } from '@/src/shared/utils/date';
 
@@ -18,14 +21,6 @@ const customExerciseSchema = z.object({
   instructions: z.string().trim().max(500).default(''),
 });
 
-const slugify = (value: string) =>
-  value
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '');
-
 const normalizeExerciseSearchText = (value: string) =>
   value
     .trim()
@@ -33,6 +28,13 @@ const normalizeExerciseSearchText = (value: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/\s+/g, ' ');
+
+const standardSearchAliasesBySlug = new Map(
+  exerciseCatalog.map((entry) => [
+    entry.slug,
+    entry.aliases.map(normalizeExerciseSearchText),
+  ]),
+);
 
 const getExerciseSearchRank = (exercise: Exercise, normalizedSearch: string) => {
   const normalizedName = normalizeExerciseSearchText(exercise.name);
@@ -47,34 +49,21 @@ const getExerciseSearchRank = (exercise: Exercise, normalizedSearch: string) => 
   if (normalizedName.includes(normalizedSearch)) {
     return 2;
   }
-  if (normalizedSlug.includes(normalizedSearch)) {
+  const normalizedAliases = exercise.isCustom
+    ? []
+    : standardSearchAliasesBySlug.get(exercise.slug) ?? [];
+  if (
+    !exercise.isCustom &&
+    (normalizedSlug.includes(normalizedSearch) ||
+      normalizedAliases.some((alias) => alias.includes(normalizedSearch)))
+  ) {
     return 3;
   }
 
   return null;
 };
 
-const buildUniqueSlug = (name: string, currentExerciseId?: string) => {
-  const baseSlug = slugify(name) || 'custom-exercise';
-  let slug = baseSlug;
-  let suffix = 2;
-
-  while (true) {
-    const existing = database.getFirstSync<{ id: string }>(
-      'SELECT id FROM exercises WHERE slug = ? LIMIT 1',
-      slug,
-    );
-
-    if (!existing || existing.id === currentExerciseId) {
-      return slug;
-    }
-
-    slug = `${baseSlug}-${suffix}`;
-    suffix += 1;
-  }
-};
-
-export const listExercises = ({
+const listExercisesInternal = ({
   search = '',
   muscleGroup = 'all',
   equipment = 'all',
@@ -135,9 +124,32 @@ export const listExercises = ({
   return filteredExercises.slice(normalizedOffset, normalizedOffset + normalizedLimit);
 };
 
+export const listExercises = (options: {
+  search?: string;
+  muscleGroup?: MuscleGroup | 'all';
+  equipment?: Equipment | 'all';
+  onlyCustom?: boolean;
+  limit?: number;
+  offset?: number;
+}) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'exercises.list',
+      errorCode: 'list_exercises_failed',
+      coalesce: true,
+      detail: {
+        onlyCustom: Boolean(options.onlyCustom),
+        paginated: options.limit !== undefined || Boolean(options.offset),
+      },
+    },
+    () => listExercisesInternal(options),
+    (exercises) => ({ resultCount: exercises.length }),
+  );
+
 export const listCustomExercises = () => listExercises({ onlyCustom: true });
 
-export const getExerciseById = (exerciseId: string) => {
+const getExerciseByIdInternal = (exerciseId: string) => {
   const row = database.getFirstSync<Record<string, unknown>>('SELECT * FROM exercises WHERE id = ?', exerciseId);
   if (!row) {
     return null;
@@ -145,6 +157,19 @@ export const getExerciseById = (exerciseId: string) => {
 
   return mapExerciseRow(row) as Exercise;
 };
+
+export const getExerciseById = (exerciseId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'exercises.loadDetails',
+      entity: { kind: 'exercise', id: exerciseId },
+      errorCode: 'load_exercise_failed',
+      coalesce: true,
+    },
+    () => getExerciseByIdInternal(exerciseId),
+    (exercise) => ({ found: Boolean(exercise) }),
+  );
 
 export type CustomExerciseUsage = {
   workoutExercises: number;
@@ -162,7 +187,7 @@ export type DeleteCustomExerciseResult = {
 const getExerciseReferenceCount = (tableName: string, exerciseId: string) =>
   database.getFirstSync<{ count: number }>(`SELECT COUNT(*) AS count FROM ${tableName} WHERE exercise_id = ?`, exerciseId)?.count ?? 0;
 
-export const getCustomExerciseUsage = (exerciseId: string): CustomExerciseUsage => {
+const getCustomExerciseUsageInternal = (exerciseId: string): CustomExerciseUsage => {
   const workoutExercises = getExerciseReferenceCount('workout_exercises', exerciseId);
   const routineExercises = getExerciseReferenceCount('routine_exercises', exerciseId);
   const prRecords = getExerciseReferenceCount('pr_records', exerciseId);
@@ -177,9 +202,21 @@ export const getCustomExerciseUsage = (exerciseId: string): CustomExerciseUsage 
   };
 };
 
-export const saveCustomExercise = (input: CustomExerciseDraft, exerciseId?: string) => {
+export const getCustomExerciseUsage = (exerciseId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'exercises.loadCustomUsage',
+      entity: { kind: 'exercise', id: exerciseId },
+      errorCode: 'load_custom_exercise_usage_failed',
+      coalesce: true,
+    },
+    () => getCustomExerciseUsageInternal(exerciseId),
+    (usage) => ({ referenceCount: usage.total }),
+  );
+
+const saveCustomExerciseInternal = (input: CustomExerciseDraft, exerciseId?: string) => {
   const parsed = customExerciseSchema.parse(input);
-  const slug = buildUniqueSlug(parsed.name, exerciseId);
   const timestamp = nowIso();
 
   if (exerciseId) {
@@ -191,10 +228,9 @@ export const saveCustomExercise = (input: CustomExerciseDraft, exerciseId?: stri
     database.runSync(
       `
         UPDATE exercises
-        SET slug = ?, name = ?, muscle_group = ?, secondary_muscles_json = ?, equipment = ?, modality = ?, instructions = ?, updated_at = ?
+        SET name = ?, muscle_group = ?, secondary_muscles_json = ?, equipment = ?, modality = ?, instructions = ?, updated_at = ?
         WHERE id = ?
       `,
-      slug,
       parsed.name,
       parsed.muscleGroup,
       JSON.stringify(parsed.secondaryMuscles),
@@ -210,6 +246,7 @@ export const saveCustomExercise = (input: CustomExerciseDraft, exerciseId?: stri
   }
 
   const base = createEntityBase();
+  const slug = buildCustomExerciseSlug(base.id);
   database.runSync(
     `
       INSERT INTO exercises (
@@ -241,7 +278,20 @@ export const saveCustomExercise = (input: CustomExerciseDraft, exerciseId?: stri
   return base.id;
 };
 
-export const deleteCustomExercise = (exerciseId: string): DeleteCustomExerciseResult => {
+export const saveCustomExercise = (input: CustomExerciseDraft, exerciseId?: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'exercises.saveCustom',
+      entity: exerciseId ? { kind: 'exercise', id: exerciseId } : undefined,
+      errorCode: 'save_custom_exercise_failed',
+      detail: { editing: Boolean(exerciseId) },
+    },
+    () => saveCustomExerciseInternal(input, exerciseId),
+    () => ({ saved: true }),
+  );
+
+const deleteCustomExerciseInternal = (exerciseId: string): DeleteCustomExerciseResult => {
   const exercise = getExerciseById(exerciseId);
   if (!exercise?.isCustom) {
     throw new Error('Somente exercícios personalizados podem ser excluídos.');
@@ -260,7 +310,19 @@ export const deleteCustomExercise = (exerciseId: string): DeleteCustomExerciseRe
   return { mode: 'logical', usage };
 };
 
-export const getExerciseHistory = (exerciseId: string) =>
+export const deleteCustomExercise = (exerciseId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'exercises.deleteCustom',
+      entity: { kind: 'exercise', id: exerciseId },
+      errorCode: 'delete_custom_exercise_failed',
+    },
+    () => deleteCustomExerciseInternal(exerciseId),
+    (result) => ({ deletionMode: result.mode, referenceCount: result.usage.total }),
+  );
+
+const getExerciseHistoryInternal = (exerciseId: string) =>
   database.getAllSync<{
     started_at: string;
     total_volume: number;
@@ -287,4 +349,17 @@ export const getExerciseHistory = (exerciseId: string) =>
       LIMIT 12
     `,
     exerciseId,
+  );
+
+export const getExerciseHistory = (exerciseId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'exercises.loadHistory',
+      entity: { kind: 'exercise', id: exerciseId },
+      errorCode: 'load_exercise_history_failed',
+      coalesce: true,
+    },
+    () => getExerciseHistoryInternal(exerciseId),
+    (history) => ({ resultCount: history.length }),
   );

@@ -486,8 +486,8 @@ export default function SettingsScreen() {
         <>
           <SectionTitle>Diagnóstico</SectionTitle>
           <Card variant="muted" testID="card-settings-diagnostics">
-            <Text style={styles.helperText}>Registra eventos técnicos de foco, teclado e scroll.</Text>
-            <Text style={styles.helperText}>Não inclui valores digitados.</Text>
+            <Text style={styles.helperText}>Registra navegação, serviços, banco local e erros técnicos.</Text>
+            <Text style={styles.helperText}>Não inclui nomes, notas, métricas pessoais ou valores digitados.</Text>
             <View style={styles.updateActionsRow}>
               <SecondaryButton
                 label="Exportar logs de diagnóstico"

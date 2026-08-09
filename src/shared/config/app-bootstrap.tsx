@@ -20,9 +20,20 @@ import {
   DEFAULT_REST_TIMER_DISPLAY_FORMAT,
   normalizeRestTimerDisplayFormat,
 } from '@/src/modules/workouts/rest-timer-display';
+import {
+  recordDiagnosticError,
+  recordDiagnosticEvent,
+} from '@/src/shared/diagnostics/service';
 import type { RestTimerDisplayFormat } from '@/src/shared/types/domain';
 
-SplashScreen.preventAutoHideAsync().catch(() => undefined);
+SplashScreen.preventAutoHideAsync().catch((error) => {
+  recordDiagnosticError({
+    scope: 'app',
+    operation: 'app.splash.preventAutoHide',
+    code: 'splash_prevent_auto_hide_failed',
+    error,
+  });
+});
 
 type BootstrapContextValue = {
   ready: boolean;
@@ -68,16 +79,76 @@ export const AppBootstrapProvider = ({ children }: PropsWithChildren) => {
       return;
     }
 
-    bootstrapIdentity();
+    const startedAt = Date.now();
+    recordDiagnosticEvent({
+      scope: 'app',
+      operation: 'app.bootstrap',
+      phase: 'start',
+    });
+
+    try {
+      bootstrapIdentity();
+      refresh();
+      recordDiagnosticEvent({
+        scope: 'app',
+        operation: 'app.bootstrap',
+        phase: 'success',
+        detail: { durationMs: Math.max(0, Date.now() - startedAt) },
+      });
+    } catch (error) {
+      recordDiagnosticError({
+        scope: 'app',
+        operation: 'app.bootstrap',
+        code: 'app_bootstrap_failed',
+        error,
+        detail: { durationMs: Math.max(0, Date.now() - startedAt) },
+      });
+      throw error;
+    }
+
+    recordDiagnosticEvent({
+      scope: 'service',
+      operation: 'notifications.bootstrap',
+      phase: 'start',
+    });
     initializeLocalNotifications()
       .then(() => syncWorkoutReminderNotifications())
-      .catch(() => undefined);
-    refresh();
+      .then((scheduledCount) => {
+        recordDiagnosticEvent({
+          scope: 'service',
+          operation: 'notifications.bootstrap',
+          phase: 'success',
+          detail: { scheduledCount },
+        });
+      })
+      .catch((error) => {
+        recordDiagnosticError({
+          scope: 'service',
+          operation: 'notifications.bootstrap',
+          code: 'notifications_bootstrap_failed',
+          error,
+        });
+      });
   }, [fontsLoaded]);
 
   useEffect(() => {
-    const cleanup = registerNotificationResponseListener();
-    return cleanup;
+    try {
+      const cleanup = registerNotificationResponseListener();
+      recordDiagnosticEvent({
+        scope: 'service',
+        operation: 'notifications.responseListener',
+        phase: 'success',
+      });
+      return cleanup;
+    } catch (error) {
+      recordDiagnosticError({
+        scope: 'service',
+        operation: 'notifications.responseListener',
+        code: 'notification_listener_failed',
+        error,
+      });
+      throw error;
+    }
   }, []);
 
   useEffect(() => {
@@ -87,7 +158,28 @@ export const AppBootstrapProvider = ({ children }: PropsWithChildren) => {
 
     const appStateSubscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'background' || nextState === 'inactive') {
-        syncAutoBackupSnapshotIfEnabled().catch(() => undefined);
+        recordDiagnosticEvent({
+          scope: 'service',
+          operation: 'dataTransfer.autoBackupSync',
+          phase: 'start',
+        });
+        syncAutoBackupSnapshotIfEnabled()
+          .then((status) => {
+            recordDiagnosticEvent({
+              scope: 'service',
+              operation: 'dataTransfer.autoBackupSync',
+              phase: 'success',
+              detail: { enabled: status.enabled },
+            });
+          })
+          .catch((error) => {
+            recordDiagnosticError({
+              scope: 'service',
+              operation: 'dataTransfer.autoBackupSync',
+              code: 'auto_backup_sync_failed',
+              error,
+            });
+          });
       }
     });
 
@@ -98,7 +190,14 @@ export const AppBootstrapProvider = ({ children }: PropsWithChildren) => {
 
   useEffect(() => {
     if (state.ready) {
-      SplashScreen.hideAsync().catch(() => undefined);
+      SplashScreen.hideAsync().catch((error) => {
+        recordDiagnosticError({
+          scope: 'app',
+          operation: 'app.splash.hide',
+          code: 'splash_hide_failed',
+          error,
+        });
+      });
     }
   }, [state.ready]);
 

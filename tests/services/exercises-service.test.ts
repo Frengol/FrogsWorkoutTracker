@@ -17,6 +17,10 @@ jest.mock('@/src/shared/db/database', () => ({
   writeAuditLog: jest.fn(),
 }));
 
+jest.mock('@/src/shared/diagnostics/service', () => ({
+  runDiagnosticOperation: jest.fn((_input, callback) => callback()),
+}));
+
 import {
   deleteCustomExercise,
   getExerciseById,
@@ -27,6 +31,7 @@ import {
   saveCustomExercise,
 } from '@/src/modules/exercises/service';
 import { database, writeAuditLog } from '@/src/shared/db/database';
+import { runDiagnosticOperation } from '@/src/shared/diagnostics/service';
 
 describe('exercises service', () => {
   beforeEach(() => {
@@ -50,13 +55,18 @@ describe('exercises service', () => {
         name: 'Supino reto',
       }),
     ]);
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'exercises.list',
+        coalesce: true,
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
   });
 
-  it('creates a custom exercise with a unique slug', () => {
-    (database.getFirstSync as jest.Mock)
-      .mockReturnValueOnce({ id: 'existing-slug' })
-      .mockReturnValueOnce(null);
-
+  it('creates a custom exercise with a stable id-based slug', () => {
     const exerciseId = saveCustomExercise({
       name: 'Rosca direta',
       muscleGroup: 'biceps',
@@ -79,7 +89,7 @@ describe('exercises service', () => {
       'local_only',
       null,
       'device-1',
-      'rosca-direta-2',
+      'custom-entity-1',
       'Rosca direta',
       'biceps',
       '[]',
@@ -89,7 +99,71 @@ describe('exercises service', () => {
       'Exercício personalizado criado neste aparelho.',
     );
     expect(String((database.runSync as jest.Mock).mock.calls[0][0])).not.toContain('is_archived');
+    expect(database.getFirstSync).not.toHaveBeenCalledWith(
+      'SELECT id FROM exercises WHERE slug = ? LIMIT 1',
+      expect.any(String),
+    );
     expect(writeAuditLog).toHaveBeenCalledWith('exercise', 'entity-1', 'custom_created', expect.any(Object));
+    expect(runDiagnosticOperation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: 'service',
+        operation: 'exercises.saveCustom',
+        errorCode: 'save_custom_exercise_failed',
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
+  });
+
+  it('does not expose technical custom slugs through exercise search', () => {
+    (database.getAllSync as jest.Mock).mockReturnValue([
+      {
+        id: 'custom-1',
+        name: 'Movimento pessoal',
+        slug: 'custom-secret-search-term',
+        muscleGroup: 'back',
+        equipment: 'other',
+        isCustom: true,
+      },
+      {
+        id: 'standard-1',
+        name: 'Puxada padrão',
+        slug: 'standard-search-term',
+        muscleGroup: 'back',
+        equipment: 'cable',
+        isCustom: false,
+      },
+    ]);
+
+    expect(listExercises({ search: 'secret search' })).toEqual([]);
+    expect(listExercises({ search: 'standard-search-term' }).map((exercise) => exercise.id)).toEqual([
+      'standard-1',
+    ]);
+  });
+
+  it('uses standard catalog aliases for search without exposing them as exercise identity', () => {
+    (database.getAllSync as jest.Mock).mockReturnValue([
+      {
+        id: 'exercise-dumbbell-fly',
+        name: 'Crucifixo reto com halteres',
+        slug: 'dumbbell-fly',
+        muscleGroup: 'chest',
+        equipment: 'dumbbell',
+        isCustom: false,
+      },
+      {
+        id: 'exercise-custom',
+        name: 'Crucifixo pessoal',
+        slug: 'custom-exercise-custom',
+        muscleGroup: 'chest',
+        equipment: 'dumbbell',
+        isCustom: true,
+      },
+    ]);
+
+    expect(listExercises({ search: 'Crucifixo com halteres' }).map((exercise) => exercise.id)).toEqual([
+      'exercise-dumbbell-fly',
+    ]);
   });
 
   it('reads custom exercise usage across workouts, routines, records and snapshots', () => {
@@ -461,9 +535,11 @@ describe('exercises service', () => {
   });
 
   it('updates custom exercises and rejects non-custom edit/delete attempts', () => {
-    (database.getFirstSync as jest.Mock)
-      .mockReturnValueOnce({ id: 'exercise-1' })
-      .mockReturnValueOnce({ id: 'exercise-1', isCustom: true });
+    (database.getFirstSync as jest.Mock).mockReturnValueOnce({
+      id: 'exercise-1',
+      slug: 'custom-exercise-1',
+      isCustom: true,
+    });
 
     const updatedId = saveCustomExercise(
       {
@@ -480,7 +556,6 @@ describe('exercises service', () => {
     expect(updatedId).toBe('exercise-1');
     expect(database.runSync).toHaveBeenCalledWith(
       expect.stringContaining('UPDATE exercises'),
-      'rosca-direta',
       'Rosca direta',
       'biceps',
       '["forearms"]',
@@ -490,6 +565,7 @@ describe('exercises service', () => {
       expect.any(String),
       'exercise-1',
     );
+    expect(String((database.runSync as jest.Mock).mock.calls[0][0])).not.toContain('slug =');
 
     (database.getFirstSync as jest.Mock).mockReturnValue({ id: 'exercise-2', isCustom: false });
 

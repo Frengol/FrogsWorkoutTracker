@@ -13,7 +13,12 @@ jest.mock('@/src/modules/routines/service', () => ({
 }));
 
 jest.mock('@/src/modules/workouts/service', () => ({
+  listActiveWorkouts: jest.fn(),
   startRoutineWorkout: jest.fn(),
+}));
+
+jest.mock('@/src/modules/notifications/service', () => ({
+  cancelScheduledNotification: jest.fn(async () => undefined),
 }));
 
 jest.mock('@/src/modules/data-transfer/service', () => ({
@@ -29,7 +34,7 @@ import { exportRoutineJson } from '@/src/modules/data-transfer/service';
 import { registerPendingExerciseSelection, clearPendingExerciseSelections } from '@/src/modules/exercises/creation-context';
 import { getExerciseById, listExercises } from '@/src/modules/exercises/service';
 import { deleteRoutine, getRoutineDetails, listRoutineFolders, saveRoutine } from '@/src/modules/routines/service';
-import { startRoutineWorkout } from '@/src/modules/workouts/service';
+import { listActiveWorkouts, startRoutineWorkout } from '@/src/modules/workouts/service';
 import { clearHomeSuccessNotice, consumeHomeSuccessNotice } from '@/src/shared/config/home-success-notice';
 import { routes } from '@/src/shared/navigation/routes';
 import { act, fireEvent, renderScreen, waitFor } from '@/tests/utils/render';
@@ -79,6 +84,7 @@ describe('Routine routes and editor', () => {
       { id: 'folder-2', name: 'Pull', color_token: 'blue' },
     ]);
     (saveRoutine as jest.Mock).mockReturnValue('routine-1');
+    (listActiveWorkouts as jest.Mock).mockReturnValue([]);
     (startRoutineWorkout as jest.Mock).mockReturnValue('workout-1');
   });
 
@@ -348,7 +354,7 @@ describe('Routine routes and editor', () => {
     expect(screen.getByTestId('item-routine-editor-search-exercise-13')).toBeTruthy();
   });
 
-  it('renders the edit route and opens destructive actions for an existing saved workout', () => {
+  it('renders the edit route and opens destructive actions for an existing saved workout', async () => {
     (useLocalSearchParams as jest.Mock).mockReturnValue({ routineId: 'routine-1' });
     (getRoutineDetails as jest.Mock).mockReturnValue({
       routine: {
@@ -381,14 +387,59 @@ describe('Routine routes and editor', () => {
     expect(screen.queryByText('Ajuste séries, descanso e observações.')).toBeNull();
 
     fireEvent.press(screen.getByTestId('btn-routine-editor-start'));
+    await waitFor(() => expect(startRoutineWorkout).toHaveBeenCalledWith('routine-1'));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith(routes.workout.live('workout-1')));
+
     fireEvent.press(screen.getByTestId('btn-routine-editor-delete'));
 
-    expect(startRoutineWorkout).toHaveBeenCalledWith('routine-1');
-    expect(router.replace).toHaveBeenCalledWith(routes.workout.live('workout-1'));
     expect(screen.getByTestId('modal-app-dialog')).toBeTruthy();
     expect(screen.getByText('Excluir treino')).toBeTruthy();
     expect(screen.getByText(/"Treino B"/)).toBeTruthy();
     expect(deleteRoutine).not.toHaveBeenCalled();
+  });
+
+  it('asks before replacing an active workout from Iniciar este treino', async () => {
+    (useLocalSearchParams as jest.Mock).mockReturnValue({ routineId: 'routine-1' });
+    (getRoutineDetails as jest.Mock).mockReturnValue({
+      routine: {
+        id: 'routine-1',
+        name: 'Treino B',
+        description: '',
+        folder_name: 'Push',
+      },
+      exercises: [],
+    });
+    (listActiveWorkouts as jest.Mock).mockReturnValue([
+      {
+        id: 'workout-active',
+        title: 'Treino atual',
+        started_at: '2026-03-25T10:00:00.000Z',
+        status: 'in_progress',
+      },
+    ]);
+    (startRoutineWorkout as jest.Mock).mockReturnValue('workout-replacement');
+
+    const screen = renderScreen(<RoutineDetailsScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-routine-editor-start'));
+
+    await waitFor(() => expect(screen.getByText('Treino em andamento')).toBeTruthy());
+    expect(startRoutineWorkout).not.toHaveBeenCalled();
+
+    fireEvent.press(screen.getByTestId('btn-app-dialog-cancel'));
+
+    await waitFor(() => expect(screen.queryByTestId('modal-app-dialog')).toBeNull());
+    expect(startRoutineWorkout).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
+
+    fireEvent.press(screen.getByTestId('btn-routine-editor-start'));
+    await waitFor(() => expect(screen.getByTestId('modal-app-dialog')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('btn-app-dialog-confirm'));
+
+    await waitFor(() =>
+      expect(startRoutineWorkout).toHaveBeenCalledWith('routine-1', { replaceActive: true }),
+    );
+    expect(router.replace).toHaveBeenCalledWith(routes.workout.live('workout-replacement'));
   });
 
   it('shares the saved routine from the editor header and hides inline feedback after ten seconds', async () => {

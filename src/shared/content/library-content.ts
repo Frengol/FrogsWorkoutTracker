@@ -6,7 +6,13 @@ import { equipmentOptions, modalityOptions, muscleGroups } from '@/src/modules/e
 import { Equipment, ExerciseModality, MuscleGroup } from '@/src/shared/types/domain';
 
 const exerciseCatalogEntrySchema = z.object({
-  slug: z.string().trim().min(1),
+  slug: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((slug) => !slug.startsWith('custom-'), {
+      message: 'Standard exercise slugs cannot use the custom namespace.',
+    }),
   name: z.string().trim().min(1),
   aliases: z.array(z.string().trim().min(1)).default([]),
   muscleGroup: z.enum(muscleGroups as [MuscleGroup, ...MuscleGroup[]]),
@@ -14,6 +20,20 @@ const exerciseCatalogEntrySchema = z.object({
   equipment: z.enum(equipmentOptions as [Equipment, ...Equipment[]]),
   modality: z.enum(modalityOptions as [ExerciseModality, ...ExerciseModality[]]),
   instructions: z.string().trim().min(1),
+});
+
+const exerciseCatalogSchema = z.array(exerciseCatalogEntrySchema).superRefine((entries, context) => {
+  const seen = new Set<string>();
+  entries.forEach((entry, index) => {
+    if (seen.has(entry.slug)) {
+      context.addIssue({
+        code: 'custom',
+        message: `Duplicate standard exercise slug: ${entry.slug}`,
+        path: [index, 'slug'],
+      });
+    }
+    seen.add(entry.slug);
+  });
 });
 
 const workoutLibraryEntrySchema = z.object({
@@ -42,5 +62,5 @@ const workoutLibraryEntrySchema = z.object({
 export type ExerciseCatalogEntry = z.infer<typeof exerciseCatalogEntrySchema>;
 export type WorkoutLibraryEntry = z.infer<typeof workoutLibraryEntrySchema>;
 
-export const exerciseCatalog = z.array(exerciseCatalogEntrySchema).parse(exercisesCatalogJson);
+export const exerciseCatalog = exerciseCatalogSchema.parse(exercisesCatalogJson);
 export const workoutLibrary = z.array(workoutLibraryEntrySchema).parse(workoutsLibraryJson);

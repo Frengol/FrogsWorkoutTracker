@@ -16,7 +16,12 @@ jest.mock('@/src/modules/routines/service', () => ({
 }));
 
 jest.mock('@/src/modules/workouts/service', () => ({
+  listActiveWorkouts: jest.fn(() => []),
   startRoutineWorkout: jest.fn(),
+}));
+
+jest.mock('@/src/modules/notifications/service', () => ({
+  cancelScheduledNotification: jest.fn(async () => undefined),
 }));
 
 import { router, useLocalSearchParams } from 'expo-router';

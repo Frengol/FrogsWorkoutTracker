@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { EmitterSubscription, NativeEventEmitter, NativeModules, Platform } from 'react-native';
 
+import {
+  recordDiagnosticError,
+  recordDiagnosticEvent,
+} from '@/src/shared/diagnostics/service';
+
 const APP_UPDATE_EVENT = 'onAppUpdateStateChanged';
 const FRIENDLY_UPDATE_ERROR = 'Não foi possível verificar agora.';
 
@@ -48,7 +53,23 @@ const subscribers = new Set<AppUpdateSubscriber>();
 const emitState = (nextState: AppUpdateState) => {
   currentState = nextState;
   subscribers.forEach((subscriber) => subscriber(nextState));
+  recordDiagnosticEvent({
+    scope: 'service',
+    operation: 'appUpdate.state',
+    phase: 'state',
+    detail: { status: nextState.status },
+  });
   return nextState;
+};
+
+const recordUpdateOperationSuccess = (operation: string, state: AppUpdateState) => {
+  recordDiagnosticEvent({
+    scope: 'service',
+    operation,
+    phase: 'success',
+    detail: { status: state.status },
+  });
+  return state;
 };
 
 const withVersionCode = (state: VersionedAppUpdateState, info: NativeAppUpdateInfo): VersionedAppUpdateState => {
@@ -131,25 +152,44 @@ export const subscribeAppUpdateState = (subscriber: AppUpdateSubscriber) => {
 };
 
 export const checkForUpdate = async () => {
+  recordDiagnosticEvent({
+    scope: 'service',
+    operation: 'appUpdate.check',
+    phase: 'start',
+  });
   const nativeModule = getNativeModule();
   if (Platform.OS !== 'android' || !nativeModule?.checkForUpdate) {
-    return emitState({ status: 'unsupported' });
+    return recordUpdateOperationSuccess('appUpdate.check', emitState({ status: 'unsupported' }));
   }
 
   ensureNativeEventSubscription();
   emitState({ status: 'checking' });
 
   try {
-    return emitState(normalizeNativeUpdateInfo(await nativeModule.checkForUpdate()));
-  } catch {
+    return recordUpdateOperationSuccess(
+      'appUpdate.check',
+      emitState(normalizeNativeUpdateInfo(await nativeModule.checkForUpdate())),
+    );
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'appUpdate.check',
+      code: 'app_update_check_failed',
+      error,
+    });
     return emitState({ status: 'error', message: FRIENDLY_UPDATE_ERROR });
   }
 };
 
 export const startAppUpdate = async () => {
+  recordDiagnosticEvent({
+    scope: 'service',
+    operation: 'appUpdate.start',
+    phase: 'start',
+  });
   const nativeModule = getNativeModule();
   if (Platform.OS !== 'android' || !nativeModule?.startFlexibleUpdate) {
-    return emitState({ status: 'unsupported' });
+    return recordUpdateOperationSuccess('appUpdate.start', emitState({ status: 'unsupported' }));
   }
 
   ensureNativeEventSubscription();
@@ -161,23 +201,46 @@ export const startAppUpdate = async () => {
         ? { status: 'downloading', availableVersionCode }
         : { status: 'downloading' },
     );
-    return emitState(normalizeNativeUpdateInfo(await nativeModule.startFlexibleUpdate()));
-  } catch {
+    return recordUpdateOperationSuccess(
+      'appUpdate.start',
+      emitState(normalizeNativeUpdateInfo(await nativeModule.startFlexibleUpdate())),
+    );
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'appUpdate.start',
+      code: 'app_update_start_failed',
+      error,
+    });
     return emitState({ status: 'error', message: FRIENDLY_UPDATE_ERROR });
   }
 };
 
 export const completeAppUpdate = async () => {
+  recordDiagnosticEvent({
+    scope: 'service',
+    operation: 'appUpdate.complete',
+    phase: 'start',
+  });
   const nativeModule = getNativeModule();
   if (Platform.OS !== 'android' || !nativeModule?.completeUpdate) {
-    return emitState({ status: 'unsupported' });
+    return recordUpdateOperationSuccess('appUpdate.complete', emitState({ status: 'unsupported' }));
   }
 
   ensureNativeEventSubscription();
 
   try {
-    return emitState(normalizeNativeUpdateInfo(await nativeModule.completeUpdate()));
-  } catch {
+    return recordUpdateOperationSuccess(
+      'appUpdate.complete',
+      emitState(normalizeNativeUpdateInfo(await nativeModule.completeUpdate())),
+    );
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'appUpdate.complete',
+      code: 'app_update_complete_failed',
+      error,
+    });
     return emitState({ status: 'error', message: FRIENDLY_UPDATE_ERROR });
   }
 };

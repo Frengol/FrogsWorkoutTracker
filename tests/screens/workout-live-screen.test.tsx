@@ -294,7 +294,7 @@ describe('LiveWorkoutScreen', () => {
     expect(screen.queryByText('RPE')).toBeNull();
   });
 
-  it('keeps live kg and reps inputs scroll-friendly while preserving diagnostics-only touch metadata', () => {
+  it('keeps live kg and reps inputs scroll-friendly without recording touch or position metadata', () => {
     process.env.EXPO_PUBLIC_FROGS_DIAGNOSTICS = '1';
 
     const screen = renderScreen(<LiveWorkoutScreen />);
@@ -309,21 +309,7 @@ describe('LiveWorkoutScreen', () => {
     fireEvent(weightInput, 'touchStart', { nativeEvent: { pageY: 100 } });
     fireEvent(weightInput, 'touchMove', { nativeEvent: { pageY: 124 } });
 
-    expect(getDiagnosticEvents()).toEqual([
-      expect.objectContaining({
-        type: 'numeric_input_touch_start',
-        screen: 'workout-live',
-        fieldId: 'input-workout-live-weight-set-2',
-        testID: 'input-workout-live-weight-set-2',
-      }),
-      expect.objectContaining({
-        type: 'numeric_input_touch_move_threshold',
-        screen: 'workout-live',
-        fieldId: 'input-workout-live-weight-set-2',
-        testID: 'input-workout-live-weight-set-2',
-        deltaY: 24,
-      }),
-    ]);
+    expect(getDiagnosticEvents()).toEqual([]);
   });
 
   it('keeps live kg and reps display and editor text centered without percentage-sized content', () => {
@@ -424,7 +410,7 @@ describe('LiveWorkoutScreen', () => {
     jest.useRealTimers();
   });
 
-  it('consumes route set focus once and keeps the touched field focused through keyboard transitions', () => {
+  it('keeps the touched field stable through keyboard transitions without position diagnostics', () => {
     jest.useFakeTimers();
     process.env.EXPO_PUBLIC_FROGS_DIAGNOSTICS = '1';
     let routeParams = { workoutId: 'workout-1', focusSetId: 'set-1' };
@@ -464,12 +450,7 @@ describe('LiveWorkoutScreen', () => {
       jest.runOnlyPendingTimers();
     });
 
-    const getFocusFieldIds = () =>
-      getDiagnosticEvents()
-        .filter((event) => event.type === 'focus')
-        .map((event) => event.fieldId);
-
-    expect(getFocusFieldIds()).toEqual(['live-set-set-1', 'live-set-set-2-weightInput']);
+    expect(getDiagnosticEvents()).toEqual([]);
 
     getList().props.scrollToOffset.mockClear();
     act(() => {
@@ -479,7 +460,7 @@ describe('LiveWorkoutScreen', () => {
       jest.runOnlyPendingTimers();
     });
 
-    expect(getFocusFieldIds()).toEqual(['live-set-set-1', 'live-set-set-2-weightInput']);
+    expect(getDiagnosticEvents()).toEqual([]);
     expect(getList().props.scrollToOffset).not.toHaveBeenCalled();
 
     routeParams = { workoutId: 'workout-1', focusSetId: 'set-2' };
@@ -492,7 +473,7 @@ describe('LiveWorkoutScreen', () => {
       jest.runOnlyPendingTimers();
     });
 
-    expect(getFocusFieldIds()).toEqual(['live-set-set-1', 'live-set-set-2-weightInput', 'live-set-set-2']);
+    expect(getDiagnosticEvents()).toEqual([]);
 
     keyboardSpy.mockRestore();
     jest.useRealTimers();

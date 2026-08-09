@@ -29,8 +29,14 @@ import {
   insertRow,
   resetSeededDatabase,
   runInTransaction,
+  syncExerciseCatalogWithinTransaction,
   writeAuditLog,
 } from '@/src/shared/db/database';
+import {
+  recordDiagnosticError,
+  runDiagnosticAsyncOperation,
+  runDiagnosticOperation,
+} from '@/src/shared/diagnostics/service';
 import { parseCsv, simpleChecksum, toCsv } from '@/src/shared/utils/csv';
 import { createId } from '@/src/shared/utils/id';
 import { nowIso } from '@/src/shared/utils/date';
@@ -44,6 +50,11 @@ import {
 import { refreshAnalyticsCaches } from '@/src/modules/progress/service';
 import { clearAllWorkoutMediaFiles } from '@/src/modules/media/service';
 import { rebuildCompletedWorkoutDerivedData } from '@/src/modules/workouts/service';
+import {
+  buildCustomExerciseSlug,
+  canonicalExerciseSlug,
+  canonicalizeExerciseBackupTables,
+} from '@/src/modules/exercises/catalog-migration';
 import { equipmentOptions, modalityOptions, muscleGroups } from '@/src/modules/exercises/constants';
 import { getExerciseById, saveCustomExercise } from '@/src/modules/exercises/service';
 import {
@@ -190,15 +201,19 @@ const sanitizeBackupRow = (tableName: string, row: Record<string, unknown>) => {
   return row;
 };
 
-const sanitizeBackupEnvelope = (envelope: BackupEnvelopeV1): BackupEnvelopeV1 => ({
-  ...envelope,
-  tables: Object.fromEntries(
+const sanitizeBackupEnvelope = (envelope: BackupEnvelopeV1): BackupEnvelopeV1 => {
+  const sanitizedTables = Object.fromEntries(
     BACKUP_TABLES.map((tableName) => [
       tableName,
       (envelope.tables[tableName] ?? []).map((row) => sanitizeBackupRow(tableName, row)),
     ]),
-  ),
-});
+  );
+
+  return {
+    ...envelope,
+    tables: canonicalizeExerciseBackupTables(sanitizedTables),
+  };
+};
 
 const routineSetTypeSchema = z.enum(['warmup', 'normal', 'failure']);
 
@@ -423,28 +438,11 @@ const recordImportJob = (
 const ensureExerciseExists = (exerciseId: string, exerciseName: string, muscleGroup: MuscleGroup) => {
   const existing = database.getFirstSync<{ id: string }>('SELECT id FROM exercises WHERE id = ? LIMIT 1', exerciseId);
   if (existing) {
-    return;
-  }
-
-  const sluggedExercise = database.getFirstSync<{ id: string }>(
-    'SELECT id FROM exercises WHERE lower(slug) = lower(?) LIMIT 1',
-    slugify(exerciseName),
-  );
-
-  if (sluggedExercise) {
-    return;
-  }
-
-  const namedExercise = database.getFirstSync<{ id: string }>(
-    'SELECT id FROM exercises WHERE lower(name) = lower(?) LIMIT 1',
-    exerciseName,
-  );
-
-  if (namedExercise) {
-    return;
+    return existing.id;
   }
 
   const base = createEntityBase();
+  const resolvedExerciseId = exerciseId || base.id;
   database.runSync(
     `
       INSERT INTO exercises (
@@ -452,7 +450,7 @@ const ensureExerciseExists = (exerciseId: string, exerciseName: string, muscleGr
         slug, name, muscle_group, secondary_muscles_json, equipment, modality, is_custom, instructions
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
-    exerciseId || base.id,
+    resolvedExerciseId,
     base.createdAt,
     base.updatedAt,
     null,
@@ -462,7 +460,7 @@ const ensureExerciseExists = (exerciseId: string, exerciseName: string, muscleGr
     base.syncState,
     null,
     base.originDeviceId,
-    slugify(exerciseName),
+    buildCustomExerciseSlug(resolvedExerciseId),
     exerciseName,
     muscleGroup,
     '[]',
@@ -471,6 +469,8 @@ const ensureExerciseExists = (exerciseId: string, exerciseName: string, muscleGr
     1,
     'Exercicio importado localmente.',
   );
+
+  return resolvedExerciseId;
 };
 
 const findExerciseById = (exerciseId: string) =>
@@ -620,7 +620,7 @@ const toMeasurementCsvRows = (): MeasurementCsvRow[] =>
     `,
   );
 
-export const exportWorkoutsCsv = async (options: ExportWorkoutsCsvOptions = {}) => {
+const exportWorkoutsCsvInternal = async (options: ExportWorkoutsCsvOptions = {}) => {
   const isSelectionExport = options.workoutIds !== undefined;
   const rows = toWorkoutCsvRows({ workoutIds: options.workoutIds });
   if (isSelectionExport && rows.length === 0) {
@@ -634,7 +634,22 @@ export const exportWorkoutsCsv = async (options: ExportWorkoutsCsvOptions = {}) 
   return shareFile(file, 'text/csv', 'Exportar treinos');
 };
 
-export const exportWorkoutCsv = async (workoutId: string) => {
+export const exportWorkoutsCsv = (options: ExportWorkoutsCsvOptions = {}) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.exportWorkouts',
+      errorCode: 'export_workouts_failed',
+      detail: {
+        selected: options.workoutIds !== undefined,
+        selectionCount: options.workoutIds?.length ?? 0,
+      },
+    },
+    () => exportWorkoutsCsvInternal(options),
+    () => ({ exported: true }),
+  );
+
+const exportWorkoutCsvInternal = async (workoutId: string) => {
   const rows = toWorkoutCsvRows({ workoutId });
   if (rows.length === 0) {
     throw new Error('Este treino ainda não tem séries para compartilhar.');
@@ -648,6 +663,18 @@ export const exportWorkoutCsv = async (workoutId: string) => {
   writeAuditLog('data_export', 'workout_csv', 'exported', { workoutId, rows: rows.length, uri: file.uri });
   return shareFile(file, 'text/csv', 'Compartilhar treino');
 };
+
+export const exportWorkoutCsv = (workoutId: string) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.exportWorkout',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'export_workout_failed',
+    },
+    () => exportWorkoutCsvInternal(workoutId),
+    () => ({ exported: true }),
+  );
 
 const parseJsonStringArray = (value: string | null | undefined) => {
   try {
@@ -798,7 +825,7 @@ const toRoutineJsonEnvelope = (routineId: string) => {
   };
 };
 
-export const exportRoutineJson = async (routineId: string) => {
+const exportRoutineJsonInternal = async (routineId: string) => {
   const envelope = toRoutineJsonEnvelope(routineId);
   if (!envelope) {
     throw new Error('Treino salvo não encontrado.');
@@ -815,7 +842,19 @@ export const exportRoutineJson = async (routineId: string) => {
   return shareFile(file, 'application/json', 'Compartilhar treino');
 };
 
-export const exportRoutinesJson = async ({ routineIds }: { routineIds?: string[] } = {}) => {
+export const exportRoutineJson = (routineId: string) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.exportRoutine',
+      entity: { kind: 'routine', id: routineId },
+      errorCode: 'export_routine_failed',
+    },
+    () => exportRoutineJsonInternal(routineId),
+    () => ({ exported: true }),
+  );
+
+const exportRoutinesJsonInternal = async ({ routineIds }: { routineIds?: string[] } = {}) => {
   const exportRoutineIds = routineIds?.length
     ? [...new Set(routineIds)]
     : database.getAllSync<{ id: string }>(
@@ -848,7 +887,22 @@ export const exportRoutinesJson = async ({ routineIds }: { routineIds?: string[]
   return shareFile(file, 'application/json', 'Compartilhar rotinas');
 };
 
-export const exportMeasurementsCsv = async () => {
+export const exportRoutinesJson = (options: { routineIds?: string[] } = {}) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.exportRoutines',
+      errorCode: 'export_routines_failed',
+      detail: {
+        selected: options.routineIds !== undefined,
+        selectionCount: options.routineIds?.length ?? 0,
+      },
+    },
+    () => exportRoutinesJsonInternal(options),
+    () => ({ exported: true }),
+  );
+
+const exportMeasurementsCsvInternal = async () => {
   const rows = toMeasurementCsvRows();
   const content = rows.length > 0
     ? toCsv(rows as unknown as Record<string, unknown>[])
@@ -857,6 +911,17 @@ export const exportMeasurementsCsv = async () => {
   writeAuditLog('data_export', 'measurements_csv', 'exported', { rows: rows.length, uri: file.uri });
   return shareFile(file, 'text/csv', 'Exportar medidas');
 };
+
+export const exportMeasurementsCsv = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.exportMeasurements',
+      errorCode: 'export_measurements_failed',
+    },
+    exportMeasurementsCsvInternal,
+    () => ({ exported: true }),
+  );
 
 const createBackupEnvelope = (
   tableNames: readonly string[] = BACKUP_TABLES,
@@ -919,11 +984,25 @@ const writeAutoBackupSnapshotSync = () => {
   };
 };
 
-export const getAutoBackupStatus = () => readAutoBackupStatus();
+export const getAutoBackupStatus = () =>
+  runDiagnosticOperation(
+    { scope: 'service', operation: 'dataTransfer.loadAutoBackupStatus', coalesce: true },
+    readAutoBackupStatus,
+    (status) => ({ enabled: status.enabled }),
+  );
 
-export const writeAutoBackupSnapshot = async () => writeAutoBackupSnapshotSync();
+export const writeAutoBackupSnapshot = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.writeAutoBackup',
+      errorCode: 'write_auto_backup_failed',
+    },
+    async () => writeAutoBackupSnapshotSync(),
+    (status) => ({ enabled: status.enabled }),
+  );
 
-export const syncAutoBackupSnapshotIfEnabled = async () => {
+const syncAutoBackupSnapshotIfEnabledInternal = async () => {
   const status = readAutoBackupStatus();
   if (!status.enabled) {
     return status;
@@ -932,7 +1011,18 @@ export const syncAutoBackupSnapshotIfEnabled = async () => {
   return writeAutoBackupSnapshotSync();
 };
 
-export const setAutoBackupEnabled = async (enabled: boolean) => {
+export const syncAutoBackupSnapshotIfEnabled = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.syncAutoBackup',
+      errorCode: 'sync_auto_backup_failed',
+    },
+    syncAutoBackupSnapshotIfEnabledInternal,
+    (status) => ({ enabled: status.enabled }),
+  );
+
+const setAutoBackupEnabledInternal = async (enabled: boolean) => {
   if (!enabled) {
     deleteAutoBackupPayload();
     updateAutoBackupPreference(false, null);
@@ -951,12 +1041,35 @@ export const setAutoBackupEnabled = async (enabled: boolean) => {
   return status;
 };
 
-export const exportBackupJson = async () => {
+export const setAutoBackupEnabled = (enabled: boolean) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.setAutoBackup',
+      errorCode: 'set_auto_backup_failed',
+      detail: { enabled },
+    },
+    () => setAutoBackupEnabledInternal(enabled),
+    (status) => ({ enabled: status.enabled }),
+  );
+
+const exportBackupJsonInternal = async () => {
   const backup = createBackupEnvelope(BACKUP_TABLES);
   const file = writeTextFile('frog-backup-v1.json', JSON.stringify(backup, null, 2));
   writeAuditLog('data_export', 'backup_json', 'exported', { uri: file.uri, tables: BACKUP_TABLES.length });
   return shareFile(file, 'application/json', 'Exportar backup');
 };
+
+export const exportBackupJson = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.exportBackup',
+      errorCode: 'export_backup_failed',
+    },
+    exportBackupJsonInternal,
+    () => ({ exported: true }),
+  );
 
 const utf8ReplacementChar = '\ufffd';
 const commonUtf8MojibakePattern = /(?:Ã[\u0080-\u00bf]|Â[\u0080-\u00bf])/;
@@ -1171,19 +1284,6 @@ type RoutineJsonExercise = RoutineJsonEnvelope['routine']['exercises'][number];
 
 const normalizeRoutineImportText = (value: string | null | undefined) => value?.trim() ?? '';
 
-const buildUniqueImportedExerciseSlug = (name: string, preferredSlug?: string | null) => {
-  const baseSlug = slugify(preferredSlug || name) || 'exercicio-importado';
-  let slug = baseSlug;
-  let suffix = 2;
-
-  while (database.getFirstSync<{ id: string }>('SELECT id FROM exercises WHERE slug = ? LIMIT 1', slug)) {
-    slug = `${baseSlug}-${suffix}`;
-    suffix += 1;
-  }
-
-  return slug;
-};
-
 const isKnownMuscleGroup = (value: string): value is MuscleGroup => muscleGroups.includes(value as MuscleGroup);
 const isKnownEquipment = (value: string): value is Equipment => equipmentOptions.includes(value as Equipment);
 const isKnownModality = (value: string): value is ExerciseModality => modalityOptions.includes(value as ExerciseModality);
@@ -1208,7 +1308,6 @@ const normalizeImportedSecondaryMuscles = (
 
 type ImportedExercisePlaceholderDraft = {
   preferredId?: string | null;
-  preferredSlug?: string | null;
   name: string;
   muscleGroup: MuscleGroup;
   secondaryMuscles: MuscleGroup[];
@@ -1297,6 +1396,26 @@ const getExistingExerciseComparisonRows = () =>
     `,
   );
 
+const findCanonicalStandardExerciseBySlug = (
+  importedSlugValue: string | null | undefined,
+  isExplicitStandard: boolean,
+): ExerciseComparisonRow | null => {
+  const importedSlug = normalizeRoutineImportText(importedSlugValue);
+  if (!isExplicitStandard || !importedSlug) {
+    return null;
+  }
+
+  return database.getFirstSync<ExerciseComparisonRow>(
+    `
+      SELECT id, name, muscle_group, secondary_muscles_json, equipment, modality, is_custom, instructions
+      FROM exercises
+      WHERE slug = ? AND is_custom = 0 AND deleted_at IS NULL
+      LIMIT 1
+    `,
+    canonicalExerciseSlug(importedSlug),
+  );
+};
+
 const compareImportedExerciseWithExistingBase = (
   draft: ImportedExercisePlaceholderDraft,
 ): ImportedExerciseComparisonResult => {
@@ -1328,21 +1447,12 @@ const compareImportedExerciseWithExistingBase = (
   };
 };
 
-const shouldAutoMatchImportedStandardExercise = (
-  importedExerciseIsStandard: boolean,
-  comparison: ImportedExerciseComparisonResult,
-) =>
-  importedExerciseIsStandard &&
-  comparison.differenceCount === 0 &&
-  Boolean(comparison.matchedExerciseId) &&
-  comparison.matchedExerciseIsCustom === false;
-
 const createImportedExercisePlaceholder = (draft: ImportedExercisePlaceholderDraft) => {
   const base = createEntityBase();
   const exerciseName = normalizeRoutineImportText(draft.name) || 'Exercício importado';
   const preferredId = normalizeRoutineImportText(draft.preferredId);
   const exerciseId = preferredId && !findExerciseById(preferredId) ? preferredId : createId();
-  const slug = buildUniqueImportedExerciseSlug(exerciseName, draft.preferredSlug);
+  const slug = buildCustomExerciseSlug(exerciseId);
 
   database.runSync(
     `
@@ -1379,7 +1489,6 @@ const buildImportedRoutineExerciseDraft = (exercise: RoutineJsonExercise): Impor
 
   return {
     preferredId: exercise.exerciseId ?? exercise.exercise.id,
-    preferredSlug: exercise.exercise.slug,
     name: exercise.exercise.name,
     muscleGroup,
     secondaryMuscles: normalizeImportedSecondaryMuscles(exercise.exercise.secondaryMuscles, muscleGroup),
@@ -1405,7 +1514,6 @@ const buildImportedBackupExerciseDraft = (row: Record<string, unknown>): Importe
 
   return {
     preferredId: backupRowString(row, 'id'),
-    preferredSlug: backupRowString(row, 'slug'),
     name: normalizeRoutineImportText(backupRowString(row, 'name')) || 'Exercício importado',
     muscleGroup,
     secondaryMuscles: normalizeImportedSecondaryMuscles(
@@ -1492,7 +1600,11 @@ const importRoutineJsonContent = (content: string, fileName: string): ImportJobR
     const auditItems: { routineId: string; originalRoutineId: string | null; exercises: number }[] = [];
     let exercisesCount = 0;
 
-    runInTransaction(() => {
+    runInTransaction({
+      operation: 'dataTransfer.importRoutine',
+      mode: 'immediate',
+      errorCode: 'import_routine_failed',
+    }, () => {
       routinesToImport.forEach((routine) => {
         const routineBase = createEntityBase();
         const folder = findOrCreateImportedRoutineFolder(routine.folderName);
@@ -1507,21 +1619,32 @@ const importRoutineJsonContent = (content: string, fileName: string): ImportJobR
             warmupEnabled: exercise.warmupEnabled,
           });
           const importedName = normalizeRoutineImportText(exercise.exercise.name) || 'Exercício importado';
-          const reviewKey = importReviewGroupKey(importedName);
+          const reviewKey = importReviewGroupKeyByIdentity({
+            exerciseName: importedName,
+            sourceExerciseId: exercise.exercise.id ?? exercise.exerciseId,
+            slug: exercise.exercise.slug,
+            isCustom: exercise.exercise.isCustom,
+          });
           let resolution = exerciseResolutionByReviewKey.get(reviewKey);
           if (!resolution) {
             const draft = buildImportedRoutineExerciseDraft(exercise);
-            const comparison = compareImportedExerciseWithExistingBase(draft);
+            const canonicalStandardMatch = findCanonicalStandardExerciseBySlug(
+              exercise.exercise.slug,
+              exercise.exercise.isCustom === false,
+            );
+            const comparison = canonicalStandardMatch
+              ? {
+                  differenceCount: countImportedExerciseDifferences(draft, canonicalStandardMatch),
+                  matchedExerciseId: canonicalStandardMatch.id,
+                  matchedExerciseIsCustom: false,
+                }
+              : compareImportedExerciseWithExistingBase(draft);
             const placeholderExerciseId = createImportedExercisePlaceholder(draft);
-            const isMatched = comparison.differenceCount === 0 && comparison.matchedExerciseId;
-            const status = shouldAutoMatchImportedStandardExercise(exercise.exercise.isCustom === false, comparison)
-              ? 'auto_matched'
-              : isMatched
-                ? 'matched'
-                : 'pending';
+            const matchedExerciseId = canonicalStandardMatch?.id ?? null;
+            const status = canonicalStandardMatch ? 'auto_matched' : 'pending';
             resolution = {
               placeholderExerciseId,
-              resolvedExerciseId: isMatched ? comparison.matchedExerciseId! : placeholderExerciseId,
+              resolvedExerciseId: matchedExerciseId ?? placeholderExerciseId,
             };
             exerciseResolutionByReviewKey.set(reviewKey, resolution);
             placeholderExerciseIds.push(placeholderExerciseId);
@@ -1533,8 +1656,8 @@ const importRoutineJsonContent = (content: string, fileName: string): ImportJobR
               routineExerciseIds: [],
               status,
               differenceCount: comparison.differenceCount,
-              matchedExerciseId: comparison.matchedExerciseId,
-              resolvedExerciseId: isMatched ? comparison.matchedExerciseId : null,
+              matchedExerciseId,
+              resolvedExerciseId: matchedExerciseId,
             });
           }
 
@@ -1708,7 +1831,11 @@ const insertWorkoutCsvRows = (
   );
   const insertedWorkoutIds = new Set<string>();
 
-  runInTransaction(() => {
+  runInTransaction({
+    operation: 'dataTransfer.importWorkouts',
+    mode: 'immediate',
+    errorCode: 'import_workouts_failed',
+  }, () => {
     rows.forEach((row) => {
       const parsed = workoutRowSchema.parse(row);
 
@@ -1781,7 +1908,6 @@ const insertWorkoutCsvRows = (
               instructions: normalizeRoutineImportText(parsed.instructions),
             };
             const comparison = compareImportedExerciseWithExistingBase(draft);
-            const isMatched = comparison.differenceCount === 0 && comparison.matchedExerciseId;
             placeholderExerciseId = createImportedExercisePlaceholder(draft);
             placeholderExerciseIds.push(placeholderExerciseId);
             reviewGroupsByKey.set(importedExerciseKey, {
@@ -1789,20 +1915,21 @@ const insertWorkoutCsvRows = (
               importedName: parsed.exercise_name,
               placeholderExerciseId,
               workoutExerciseIds: [],
-              status: isMatched ? 'matched' : 'pending',
+              status: 'pending',
               differenceCount: comparison.differenceCount,
-              matchedExerciseId: comparison.matchedExerciseId,
-              resolvedExerciseId: isMatched ? comparison.matchedExerciseId : null,
+              matchedExerciseId: null,
+              resolvedExerciseId: null,
             });
-            exerciseResolutionByKey.set(
-              importedExerciseKey,
-              isMatched ? comparison.matchedExerciseId! : placeholderExerciseId,
-            );
+            exerciseResolutionByKey.set(importedExerciseKey, placeholderExerciseId);
           }
 
           resolvedExerciseId = exerciseResolutionByKey.get(importedExerciseKey) ?? placeholderExerciseId;
         } else {
-          ensureExerciseExists(parsed.exercise_id, parsed.exercise_name, parsed.muscle_group);
+          resolvedExerciseId = ensureExerciseExists(
+            parsed.exercise_id,
+            parsed.exercise_name,
+            parsed.muscle_group,
+          );
         }
 
         const base = createEntityBase();
@@ -1918,7 +2045,11 @@ const insertMeasurementCsvRows = (rows: Record<string, string>[], fileName: stri
     throw new Error('User not initialized');
   }
 
-  runInTransaction(() => {
+  runInTransaction({
+    operation: 'dataTransfer.importMeasurements',
+    mode: 'immediate',
+    errorCode: 'import_measurements_failed',
+  }, () => {
     rows.forEach((row) => {
       const parsed = measurementRowSchema.parse(row);
       const existing = database.getFirstSync<{ id: string }>(
@@ -2047,6 +2178,35 @@ const toDistanceMeters = (distanceKm: string | undefined) => {
 };
 
 const importReviewGroupKey = (exerciseName: string) => slugify(exerciseName) || `exercise-${simpleChecksum(exerciseName)}`;
+
+const importReviewGroupKeyByIdentity = ({
+  exerciseName,
+  sourceExerciseId,
+  slug,
+  isCustom,
+}: {
+  exerciseName: string;
+  sourceExerciseId?: string | null;
+  slug?: string | null;
+  isCustom: boolean;
+}) => {
+  const normalizedSlug = normalizeRoutineImportText(slug);
+  if (!isCustom && normalizedSlug) {
+    const canonicalSlug = canonicalExerciseSlug(normalizedSlug);
+    return `standard-${slugify(canonicalSlug) || simpleChecksum(canonicalSlug)}`;
+  }
+
+  const normalizedSourceId = normalizeRoutineImportText(sourceExerciseId);
+  if (normalizedSourceId) {
+    return `${isCustom ? 'custom' : 'unresolved'}-${slugify(normalizedSourceId) || simpleChecksum(normalizedSourceId)}`;
+  }
+
+  if (normalizedSlug) {
+    return `${isCustom ? 'custom' : 'unresolved'}-slug-${slugify(normalizedSlug) || simpleChecksum(normalizedSlug)}`;
+  }
+
+  return `${isCustom ? 'custom' : 'unresolved'}-name-${importReviewGroupKey(exerciseName)}`;
+};
 
 type ReviewableImportSourceType = Extract<
   ImportSourceType,
@@ -2303,16 +2463,116 @@ const importResultFromReview = (
   reviewJobId: status === 'pending_review' ? row.id : undefined,
 });
 
-export const getImportReview = (importJobId: string) => {
+const reconcilePendingBackupReviewSummary = (summary: ImportReviewSummary) => {
+  const backupRestore = summary.backupRestore;
+  if (!backupRestore) {
+    return { summary, changed: false };
+  }
+
+  const envelope = sanitizeBackupEnvelope(backupRestore.envelope);
+  const exerciseRowsById = new Map(
+    (envelope.tables.exercises ?? []).map((exerciseRow) => [
+      backupRowString(exerciseRow, 'id'),
+      exerciseRow,
+    ]),
+  );
+  let changed = false;
+  const exerciseGroups = summary.exerciseGroups.map((group) => {
+    if (group.status !== 'pending') {
+      return group;
+    }
+
+    const importedRows = (backupRestore.exerciseIdsByGroupKey[group.key] ?? [])
+      .map((exerciseId) => exerciseRowsById.get(exerciseId))
+      .filter((exerciseRow): exerciseRow is Record<string, unknown> => Boolean(exerciseRow));
+    if (
+      importedRows.length === 0 ||
+      importedRows.some((exerciseRow) => backupRowNumber(exerciseRow, 'is_custom') !== 0)
+    ) {
+      return group;
+    }
+
+    const canonicalSlugs = new Set(
+      importedRows
+        .map((exerciseRow) => canonicalExerciseSlug(backupRowString(exerciseRow, 'slug')))
+        .filter(Boolean),
+    );
+    if (canonicalSlugs.size !== 1) {
+      return group;
+    }
+
+    const [canonicalSlug] = canonicalSlugs;
+    const canonicalExercise = findCanonicalStandardExerciseBySlug(canonicalSlug, true);
+    if (!canonicalExercise) {
+      return group;
+    }
+
+    changed = true;
+    return {
+      ...group,
+      status: 'auto_matched' as const,
+      differenceCount: countImportedExerciseDifferences(
+        buildImportedBackupExerciseDraft(importedRows[0]),
+        canonicalExercise,
+      ),
+      matchedExerciseId: canonicalExercise.id,
+      resolvedExerciseId: canonicalExercise.id,
+    };
+  });
+
+  return {
+    summary: changed
+      ? {
+          ...summary,
+          exerciseGroups,
+          backupRestore: {
+            ...backupRestore,
+            envelope,
+          },
+        }
+      : summary,
+    changed,
+  };
+};
+
+const getImportReviewInternal = (importJobId: string) => {
   const row = getImportJobRow(importJobId);
   if (!row || !isReviewableImportSourceType(row.source_type)) {
     return null;
   }
 
-  return toImportReview(row, parseImportReviewSummary(row.summary_json));
+  const parsedSummary = parseImportReviewSummary(row.summary_json);
+  const reconciled = row.status === 'pending_review' && row.source_type === 'frog_backup_json'
+    ? reconcilePendingBackupReviewSummary(parsedSummary)
+    : { summary: parsedSummary, changed: false };
+
+  if (reconciled.changed) {
+    runInTransaction({
+      operation: 'dataTransfer.reconcilePendingBackupReview',
+      mode: 'immediate',
+      errorCode: 'reconcile_pending_backup_review_failed',
+    }, () => {
+      updateImportJob(importJobId, 'pending_review', reconciled.summary);
+    });
+  }
+
+  return toImportReview(row, reconciled.summary);
 };
 
-export const replaceImportExercise = (importJobId: string, groupKey: string, exerciseId: string) => {
+export const getImportReview = (importJobId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.loadImportReview',
+      entity: { kind: 'importJob', id: importJobId },
+      errorCode: 'load_import_review_failed',
+      coalesce: true,
+    },
+    () => getImportReviewInternal(importJobId),
+    (review) => ({ found: Boolean(review), unresolvedCount: review?.unresolvedCount ?? 0 }),
+  );
+
+const replaceImportExerciseInternal = (importJobId: string, groupKey: string, exerciseId: string) => {
   const { summary } = getPendingImportReview(importJobId);
   const group = getImportReviewGroup(summary, groupKey);
   if (summary.placeholderExerciseIds.includes(exerciseId)) {
@@ -2321,7 +2581,11 @@ export const replaceImportExercise = (importJobId: string, groupKey: string, exe
 
   let nextSummary = summary;
 
-  runInTransaction(() => {
+  runInTransaction({
+    operation: 'dataTransfer.replaceImportExercise',
+    mode: 'immediate',
+    errorCode: 'replace_import_exercise_failed',
+  }, () => {
     updateImportedExerciseReferences(group, exerciseId);
     nextSummary = replaceImportReviewGroup(summary, groupKey, (current) => ({
       ...current,
@@ -2335,7 +2599,19 @@ export const replaceImportExercise = (importJobId: string, groupKey: string, exe
   return getImportReview(importJobId) ?? toImportReview(getImportJobRow(importJobId)!, nextSummary);
 };
 
-export const updateImportedExercise = (
+export const replaceImportExercise = (importJobId: string, groupKey: string, exerciseId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.replaceImportExercise',
+      entity: { kind: 'importJob', id: importJobId },
+      errorCode: 'replace_import_exercise_failed',
+    },
+    () => replaceImportExerciseInternal(importJobId, groupKey, exerciseId),
+    (review) => ({ unresolvedCount: review.unresolvedCount }),
+  );
+
+const updateImportedExerciseInternal = (
   importJobId: string,
   groupKey: string,
   draft: CustomExerciseDraft,
@@ -2344,7 +2620,11 @@ export const updateImportedExercise = (
   const group = getImportReviewGroup(summary, groupKey);
   let nextSummary = summary;
 
-  runInTransaction(() => {
+  runInTransaction({
+    operation: 'dataTransfer.updateImportedExercise',
+    mode: 'immediate',
+    errorCode: 'update_imported_exercise_failed',
+  }, () => {
     saveCustomExercise(draft, group.placeholderExerciseId);
     updateImportedExerciseReferences(group, group.placeholderExerciseId);
     nextSummary = replaceImportReviewGroup(summary, groupKey, (current) => ({
@@ -2359,7 +2639,23 @@ export const updateImportedExercise = (
   return getImportReview(importJobId) ?? toImportReview(getImportJobRow(importJobId)!, nextSummary);
 };
 
-export const saveImportReview = (
+export const updateImportedExercise = (
+  importJobId: string,
+  groupKey: string,
+  draft: CustomExerciseDraft,
+) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.updateImportedExercise',
+      entity: { kind: 'importJob', id: importJobId },
+      errorCode: 'update_imported_exercise_failed',
+    },
+    () => updateImportedExerciseInternal(importJobId, groupKey, draft),
+    (review) => ({ unresolvedCount: review.unresolvedCount }),
+  );
+
+const saveImportReviewInternal = (
   importJobId: string,
   { allowUnresolved = false }: { allowUnresolved?: boolean } = {},
 ) => {
@@ -2375,7 +2671,11 @@ export const saveImportReview = (
     return applyBackupRestoreEnvelope(resolvedEnvelope, row.file_name);
   }
 
-  runInTransaction(() => {
+  runInTransaction({
+    operation: 'dataTransfer.saveImportReview',
+    mode: 'immediate',
+    errorCode: 'save_import_review_failed',
+  }, () => {
     const replacedPlaceholderIds = summary.exerciseGroups
       .filter((group) => group.status === 'replaced' || group.status === 'matched' || group.status === 'auto_matched')
       .map((group) => group.placeholderExerciseId);
@@ -2388,10 +2688,30 @@ export const saveImportReview = (
   return importResultFromReview(row, summary, 'success');
 };
 
-export const discardImport = (importJobId: string) => {
+export const saveImportReview = (
+  importJobId: string,
+  options: { allowUnresolved?: boolean } = {},
+) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.saveImportReview',
+      entity: { kind: 'importJob', id: importJobId },
+      errorCode: 'save_import_review_failed',
+      detail: { allowUnresolved: Boolean(options.allowUnresolved) },
+    },
+    () => saveImportReviewInternal(importJobId, options),
+    (result) => ({ status: result.status }),
+  );
+
+const discardImportInternal = (importJobId: string) => {
   const { row, summary } = getPendingImportReview(importJobId);
 
-  runInTransaction(() => {
+  runInTransaction({
+    operation: 'dataTransfer.discardImport',
+    mode: 'immediate',
+    errorCode: 'discard_import_failed',
+  }, () => {
     if (summary.workoutIds.length > 0) {
       database.runSync(
         `DELETE FROM set_entries WHERE workout_exercise_id IN (SELECT id FROM workout_exercises WHERE workout_id IN (${placeholdersFor(summary.workoutIds)}))`,
@@ -2428,6 +2748,18 @@ export const discardImport = (importJobId: string) => {
   return importResultFromReview(row, summary, 'discarded');
 };
 
+export const discardImport = (importJobId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.discardImport',
+      entity: { kind: 'importJob', id: importJobId },
+      errorCode: 'discard_import_failed',
+    },
+    () => discardImportInternal(importJobId),
+    (result) => ({ status: result.status }),
+  );
+
 const insertHevyCsvRows = (rows: Record<string, string>[], fileName: string, checksum: string): ImportJobResult => {
   if (getBlockingImportByChecksum(checksum)) {
     const duplicateResult: ImportJobResult = {
@@ -2455,7 +2787,11 @@ const insertHevyCsvRows = (rows: Record<string, string>[], fileName: string, che
   const placeholderExerciseIds: string[] = [];
   const reviewGroupsByKey = new Map<string, ImportReviewGroupSummary>();
 
-  runInTransaction(() => {
+  runInTransaction({
+    operation: 'dataTransfer.importHevy',
+    mode: 'immediate',
+    errorCode: 'import_hevy_failed',
+  }, () => {
     const workoutIdByKey = new Map<string, string>();
     const workoutExerciseIdByKey = new Map<string, string>();
     const workoutExerciseCountByWorkoutKey = new Map<string, number>();
@@ -2530,19 +2866,18 @@ const insertHevyCsvRows = (rows: Record<string, string>[], fileName: string, che
           instructions: 'Exercicio importado localmente.',
         };
         const comparison = compareImportedExerciseWithExistingBase(draft);
-        const isMatched = comparison.differenceCount === 0 && comparison.matchedExerciseId;
         const placeholderExerciseId = createImportedExercisePlaceholder(draft);
-        exerciseId = isMatched ? comparison.matchedExerciseId! : placeholderExerciseId;
+        exerciseId = placeholderExerciseId;
         placeholderExerciseIds.push(placeholderExerciseId);
         reviewGroupsByKey.set(importedExerciseKey, {
           key: importedExerciseKey,
           importedName: exerciseName,
           placeholderExerciseId,
           workoutExerciseIds: [],
-          status: isMatched ? 'matched' : 'pending',
+          status: 'pending',
           differenceCount: comparison.differenceCount,
-          matchedExerciseId: comparison.matchedExerciseId,
-          resolvedExerciseId: isMatched ? comparison.matchedExerciseId : null,
+          matchedExerciseId: null,
+          resolvedExerciseId: null,
         });
         exerciseResolutionByKey.set(importedExerciseKey, exerciseId);
       }
@@ -2773,7 +3108,7 @@ const importCsvContent = (
   };
 };
 
-export const pickAndImportCsvData = async () => {
+const pickAndImportCsvDataInternal = async () => {
   const picked = await readPickedFile('*/*');
   if (!picked) {
     return null;
@@ -2782,7 +3117,18 @@ export const pickAndImportCsvData = async () => {
   return importCsvContent(picked.content, picked.fileName);
 };
 
-export const pickAndImportWorkoutCsvData = async () => {
+export const pickAndImportCsvData = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.pickImportCsv',
+      errorCode: 'pick_import_csv_failed',
+    },
+    pickAndImportCsvDataInternal,
+    (result) => ({ selected: Boolean(result), status: result?.status ?? 'canceled' }),
+  );
+
+const pickAndImportWorkoutCsvDataInternal = async () => {
   const picked = await readPickedFile('*/*');
   if (!picked) {
     return null;
@@ -2794,7 +3140,18 @@ export const pickAndImportWorkoutCsvData = async () => {
   });
 };
 
-export const pickAndImportRoutineJson = async () => {
+export const pickAndImportWorkoutCsvData = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.pickImportWorkout',
+      errorCode: 'pick_import_workout_failed',
+    },
+    pickAndImportWorkoutCsvDataInternal,
+    (result) => ({ selected: Boolean(result), status: result?.status ?? 'canceled' }),
+  );
+
+const pickAndImportRoutineJsonInternal = async () => {
   const picked = await readPickedFile(['application/json', 'text/json', '*/*']);
   if (!picked) {
     return null;
@@ -2803,7 +3160,18 @@ export const pickAndImportRoutineJson = async () => {
   return importRoutineJsonContent(picked.content, picked.fileName);
 };
 
-export const importExternalDataFile = async ({
+export const pickAndImportRoutineJson = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.pickImportRoutine',
+      errorCode: 'pick_import_routine_failed',
+    },
+    pickAndImportRoutineJsonInternal,
+    (result) => ({ selected: Boolean(result), status: result?.status ?? 'canceled' }),
+  );
+
+const importExternalDataFileInternal = async ({
   uri,
   fileName,
 }: {
@@ -2815,7 +3183,13 @@ export const importExternalDataFile = async ({
 
   try {
     content = await readExternalFileContent(uri, resolvedFileName);
-  } catch {
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'dataTransfer.readExternalFile',
+      code: 'external_file_read_failed',
+      error,
+    });
     return {
       sourceType: 'frog_workouts_csv',
       fileName: resolvedFileName,
@@ -2828,10 +3202,27 @@ export const importExternalDataFile = async ({
 
   try {
     return importExternalFileContent(content, resolvedFileName);
-  } catch {
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'dataTransfer.parseExternalFile',
+      code: 'external_file_parse_failed',
+      error,
+    });
     return createUnsupportedExternalImportResult(resolvedFileName);
   }
 };
+
+export const importExternalDataFile = (input: { uri: string; fileName?: string | null }) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.importExternalFile',
+      errorCode: 'import_external_file_failed',
+    },
+    () => importExternalDataFileInternal(input),
+    (result) => ({ status: result.status }),
+  );
 
 const countBackupRows = (envelope: BackupEnvelopeV1) =>
   BACKUP_TABLES.reduce((count, tableName) => count + (envelope.tables[tableName]?.length ?? 0), 0);
@@ -2852,12 +3243,21 @@ const createBackupRestoreReview = (
   const reviewGroupsByKey = new Map<string, ImportReviewGroupSummary>();
   const exerciseIdsByGroupKey: Record<string, string[]> = {};
 
-  runInTransaction(() => {
+  runInTransaction({
+    operation: 'dataTransfer.stageBackupRestore',
+    mode: 'immediate',
+    errorCode: 'stage_backup_restore_failed',
+  }, () => {
     exerciseRows.forEach((row) => {
       const draft = buildImportedBackupExerciseDraft(row);
-      const importedName = draft.name;
-      const reviewKey = importReviewGroupKey(importedName);
       const originalExerciseId = backupRowString(row, 'id');
+      const importedName = draft.name;
+      const reviewKey = importReviewGroupKeyByIdentity({
+        exerciseName: importedName,
+        sourceExerciseId: originalExerciseId,
+        slug: backupRowString(row, 'slug'),
+        isCustom: backupRowNumber(row, 'is_custom') !== 0,
+      });
 
       if (originalExerciseId) {
         exerciseIdsByGroupKey[reviewKey] = [...(exerciseIdsByGroupKey[reviewKey] ?? []), originalExerciseId];
@@ -2867,14 +3267,20 @@ const createBackupRestoreReview = (
         return;
       }
 
-      const comparison = compareImportedExerciseWithExistingBase(draft);
+      const canonicalStandardMatch = findCanonicalStandardExerciseBySlug(
+        backupRowString(row, 'slug'),
+        backupRowNumber(row, 'is_custom') === 0,
+      );
+      const comparison = canonicalStandardMatch
+        ? {
+            differenceCount: countImportedExerciseDifferences(draft, canonicalStandardMatch),
+            matchedExerciseId: canonicalStandardMatch.id,
+            matchedExerciseIsCustom: false,
+          }
+        : compareImportedExerciseWithExistingBase(draft);
       const placeholderExerciseId = createImportedExercisePlaceholder(draft);
-      const isMatched = comparison.differenceCount === 0 && comparison.matchedExerciseId;
-      const status = shouldAutoMatchImportedStandardExercise(backupRowNumber(row, 'is_custom') === 0, comparison)
-        ? 'auto_matched'
-        : isMatched
-          ? 'matched'
-          : 'pending';
+      const matchedExerciseId = canonicalStandardMatch?.id ?? null;
+      const status = canonicalStandardMatch ? 'auto_matched' : 'pending';
       placeholderExerciseIds.push(placeholderExerciseId);
       reviewGroupsByKey.set(reviewKey, {
         key: reviewKey,
@@ -2884,8 +3290,8 @@ const createBackupRestoreReview = (
         routineExerciseIds: [],
         status,
         differenceCount: comparison.differenceCount,
-        matchedExerciseId: comparison.matchedExerciseId,
-        resolvedExerciseId: isMatched ? comparison.matchedExerciseId : null,
+        matchedExerciseId,
+        resolvedExerciseId: matchedExerciseId,
       });
     });
   });
@@ -3036,7 +3442,11 @@ const resolveReviewedBackupEnvelope = (summary: ImportReviewSummary): BackupEnve
 const applyBackupRestoreEnvelope = (envelope: BackupEnvelopeV1, fileName: string): ImportJobResult => {
   const sanitizedEnvelope = sanitizeBackupEnvelope(envelope);
 
-  runInTransaction(() => {
+  runInTransaction({
+    operation: 'dataTransfer.applyBackupRestore',
+    mode: 'immediate',
+    errorCode: 'apply_backup_restore_failed',
+  }, () => {
     RESTORE_CLEAR_ORDER.forEach((tableName) => {
       clearTable(tableName);
     });
@@ -3047,6 +3457,8 @@ const applyBackupRestoreEnvelope = (envelope: BackupEnvelopeV1, fileName: string
         insertRow(tableName, row);
       });
     });
+
+    syncExerciseCatalogWithinTransaction(getDeviceId());
   });
 
   refreshAnalyticsCaches();
@@ -3081,7 +3493,7 @@ const restoreBackupContent = (content: string, fileName: string): ImportJobResul
   return applyBackupRestoreEnvelope(parsed, fileName);
 };
 
-export const pickAndRestoreBackup = async () => {
+const pickAndRestoreBackupInternal = async () => {
   const picked = await readPickedFile(['application/json', 'text/json']);
   if (!picked) {
     return null;
@@ -3090,13 +3502,35 @@ export const pickAndRestoreBackup = async () => {
   return restoreBackupContent(picked.content, picked.fileName);
 };
 
-export const resetLocalAppData = async () => {
+export const pickAndRestoreBackup = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.pickRestoreBackup',
+      errorCode: 'restore_backup_failed',
+    },
+    pickAndRestoreBackupInternal,
+    (result) => ({ selected: Boolean(result), status: result?.status ?? 'canceled' }),
+  );
+
+const resetLocalAppDataInternal = async () => {
   deleteAutoBackupPayload();
   await clearAllWorkoutMediaFiles();
   resetSeededDatabase();
   refreshAnalyticsCaches();
   writeAuditLog('data_reset', 'local_only', 'reset_completed', {});
 };
+
+export const resetLocalAppData = () =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'dataTransfer.resetLocalData',
+      errorCode: 'reset_local_data_failed',
+    },
+    resetLocalAppDataInternal,
+    () => ({ reset: true }),
+  );
 
 export const importCsvTextForTests = (content: string, fileName = 'test.csv') => importCsvContent(content, fileName);
 export const decodeUtf8TextForTests = decodeUtf8Text;
