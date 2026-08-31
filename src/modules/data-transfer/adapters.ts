@@ -1,6 +1,10 @@
 import { MeasurementCsvRow, WorkoutCsvRow } from '@/src/shared/types/domain';
 
 export const workoutCsvHeaders: (keyof WorkoutCsvRow)[] = [
+  'frog_producer',
+  'frog_kind',
+  'frog_version',
+  'frog_exported_at',
   'workout_id',
   'workout_title',
   'workout_started_at',
@@ -11,6 +15,8 @@ export const workoutCsvHeaders: (keyof WorkoutCsvRow)[] = [
   'workout_note',
   'workout_exercise_id',
   'exercise_id',
+  'exercise_slug',
+  'exercise_is_custom',
   'exercise_name',
   'exercise_sort_order',
   'exercise_note',
@@ -36,10 +42,42 @@ export const workoutCsvHeaders: (keyof WorkoutCsvRow)[] = [
 ];
 
 const requiredWorkoutCsvHeaders = workoutCsvHeaders.filter(
-  (header) => !['secondary_muscles_json', 'equipment', 'modality', 'instructions'].includes(header),
+  (header) => ![
+    'frog_producer',
+    'frog_kind',
+    'frog_version',
+    'frog_exported_at',
+    'exercise_slug',
+    'exercise_is_custom',
+    'secondary_muscles_json',
+    'equipment',
+    'modality',
+    'instructions',
+  ].includes(header),
 );
 
 export const measurementCsvHeaders: (keyof MeasurementCsvRow)[] = [
+  'frog_producer',
+  'frog_kind',
+  'frog_version',
+  'frog_exported_at',
+  'measurement_id',
+  'recorded_at',
+  'weight_kg',
+  'chest_cm',
+  'waist_cm',
+  'hips_cm',
+  'left_biceps_cm',
+  'right_biceps_cm',
+  'thigh_cm',
+  'note',
+];
+
+const canonicalMeasurementCsvHeaders = measurementCsvHeaders.filter(
+  (header) => !['frog_producer', 'frog_kind', 'frog_version', 'frog_exported_at'].includes(header),
+);
+
+const legacyMeasurementCsvHeaders = [
   'measurement_id',
   'recorded_at',
   'weight_kg',
@@ -49,7 +87,7 @@ export const measurementCsvHeaders: (keyof MeasurementCsvRow)[] = [
   'arm_cm',
   'thigh_cm',
   'note',
-];
+] as const;
 
 export const hevyWorkoutCsvHeaders = [
   'title',
@@ -91,7 +129,10 @@ export const detectCsvImportKind = (headers: string[]) => {
     return 'frog_workouts';
   }
 
-  if (measurementCsvHeaders.every((header) => normalizedHeaders.includes(normalizeCsvHeader(header)))) {
+  if (
+    canonicalMeasurementCsvHeaders.every((header) => normalizedHeaders.includes(normalizeCsvHeader(header))) ||
+    legacyMeasurementCsvHeaders.every((header) => normalizedHeaders.includes(normalizeCsvHeader(header)))
+  ) {
     return 'frog_measurements';
   }
 

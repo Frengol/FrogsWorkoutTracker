@@ -3,6 +3,14 @@ import { openDatabaseSync } from 'expo-sqlite';
 import { migrateLegacyExerciseCatalog } from '@/src/modules/exercises/catalog-migration';
 import { exerciseCatalog } from '@/src/shared/content/library-content';
 import {
+  BODY_MEASUREMENTS_V16_COLUMNS_SQL,
+  migrateBodyMeasurementsToV16,
+} from '@/src/shared/db/body-measurements-v16';
+import {
+  FEATURE_TOUR_STATE_DEFAULT_JSON,
+  migrateFeatureToursToV17,
+} from '@/src/shared/db/feature-tours-v17';
+import {
   recordDiagnosticError,
   recordDiagnosticEvent,
   setDiagnosticContext,
@@ -11,9 +19,10 @@ import { createDeviceId, createId } from '@/src/shared/utils/id';
 import { nowIso } from '@/src/shared/utils/date';
 
 const DB_NAME = 'frog-workout-tracker.db';
-const SCHEMA_VERSION = 15;
+const SCHEMA_VERSION = 17;
 
 const db = openDatabaseSync(DB_NAME);
+const exerciseCatalogBySlug = new Map(exerciseCatalog.map((entry) => [entry.slug, entry]));
 
 let initialized = false;
 
@@ -82,7 +91,8 @@ const createTables = () => {
       rest_overlay_enabled INTEGER NOT NULL DEFAULT 0,
       week_starts_on INTEGER NOT NULL,
       auto_backup_enabled INTEGER NOT NULL DEFAULT 0,
-      auto_backup_last_exported_at TEXT
+      auto_backup_last_exported_at TEXT,
+      feature_tour_state_json TEXT NOT NULL DEFAULT '${FEATURE_TOUR_STATE_DEFAULT_JSON}'
     );
 
     CREATE TABLE IF NOT EXISTS notification_preferences (
@@ -202,16 +212,7 @@ const createTables = () => {
     );
 
     CREATE TABLE IF NOT EXISTS body_measurements (
-      ${baseColumnsSql},
-      user_id TEXT NOT NULL,
-      recorded_at TEXT NOT NULL,
-      weight_kg REAL,
-      chest_cm REAL,
-      waist_cm REAL,
-      hips_cm REAL,
-      arm_cm REAL,
-      thigh_cm REAL,
-      note TEXT
+      ${BODY_MEASUREMENTS_V16_COLUMNS_SQL}
     );
 
     CREATE TABLE IF NOT EXISTS pr_records (
@@ -704,6 +705,14 @@ const migrateToV15 = () => {
   migrateLegacyExerciseCatalog(db, nowIso());
 };
 
+const migrateToV16 = () => {
+  migrateBodyMeasurementsToV16(db);
+};
+
+const migrateToV17 = () => {
+  migrateFeatureToursToV17(db);
+};
+
 const ensureDeviceId = () => {
   const existing = getMeta('device_id');
   if (existing) {
@@ -760,8 +769,9 @@ const seedUser = (originDeviceId: string) => {
     `
       INSERT INTO user_preferences (
         id, created_at, updated_at, deleted_at, version, schema_version, remote_id, sync_state, last_exported_at, origin_device_id,
-        user_id, default_rest_seconds, rest_timer_display_format, keep_awake, rest_overlay_enabled, week_starts_on, auto_backup_enabled, auto_backup_last_exported_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        user_id, default_rest_seconds, rest_timer_display_format, keep_awake, rest_overlay_enabled, week_starts_on, auto_backup_enabled, auto_backup_last_exported_at,
+        feature_tour_state_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
     preferences.id,
     preferences.createdAt,
@@ -781,6 +791,7 @@ const seedUser = (originDeviceId: string) => {
     1,
     0,
     null,
+    FEATURE_TOUR_STATE_DEFAULT_JSON,
   );
 
   const notifications = createBase(originDeviceId);
@@ -811,67 +822,81 @@ const seedUser = (originDeviceId: string) => {
   );
 };
 
-export const syncExerciseCatalogWithinTransaction = (originDeviceId: string) => {
-  exerciseCatalog.forEach((seed) => {
-    const existing = db.getFirstSync<{ id: string }>(
-      'SELECT id FROM exercises WHERE slug = ? AND is_custom = 0 LIMIT 1',
-      seed.slug,
-    );
+export const ensureStandardExerciseWithinTransaction = (
+  slug: string,
+  originDeviceId: string,
+): string | null => {
+  const seed = exerciseCatalogBySlug.get(slug);
+  if (!seed) {
+    return null;
+  }
 
-    if (existing?.id) {
-      db.runSync(
-        `
-          UPDATE exercises
-          SET
-            name = ?,
-            muscle_group = ?,
-            secondary_muscles_json = ?,
-            equipment = ?,
-            modality = ?,
-            instructions = ?,
-            updated_at = ?,
-            deleted_at = NULL
-          WHERE id = ? AND is_custom = 0
-        `,
-        seed.name,
-        seed.muscleGroup,
-        JSON.stringify(seed.secondaryMuscles),
-        seed.equipment,
-        seed.modality,
-        seed.instructions,
-        nowIso(),
-        existing.id,
-      );
-      return;
-    }
+  const existing = db.getFirstSync<{ id: string }>(
+    'SELECT id FROM exercises WHERE slug = ? AND is_custom = 0 LIMIT 1',
+    seed.slug,
+  );
 
-    const base = createBase(originDeviceId);
+  if (existing?.id) {
     db.runSync(
       `
-        INSERT INTO exercises (
-          id, created_at, updated_at, deleted_at, version, schema_version, remote_id, sync_state, last_exported_at, origin_device_id,
-          slug, name, muscle_group, secondary_muscles_json, equipment, modality, is_custom, instructions
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        UPDATE exercises
+        SET
+          name = ?,
+          muscle_group = ?,
+          secondary_muscles_json = ?,
+          equipment = ?,
+          modality = ?,
+          instructions = ?,
+          updated_at = ?,
+          deleted_at = NULL
+        WHERE id = ? AND is_custom = 0
       `,
-      base.id,
-      base.createdAt,
-      base.updatedAt,
-      null,
-      base.version,
-      base.schemaVersion,
-      null,
-      base.syncState,
-      null,
-      base.originDeviceId,
-      seed.slug,
       seed.name,
       seed.muscleGroup,
       JSON.stringify(seed.secondaryMuscles),
       seed.equipment,
       seed.modality,
-      0,
       seed.instructions,
+      nowIso(),
+      existing.id,
     );
+    return existing.id;
+  }
+
+  const base = createBase(originDeviceId);
+  db.runSync(
+    `
+      INSERT INTO exercises (
+        id, created_at, updated_at, deleted_at, version, schema_version, remote_id, sync_state, last_exported_at, origin_device_id,
+        slug, name, muscle_group, secondary_muscles_json, equipment, modality, is_custom, instructions
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `,
+    base.id,
+    base.createdAt,
+    base.updatedAt,
+    null,
+    base.version,
+    base.schemaVersion,
+    null,
+    base.syncState,
+    null,
+    base.originDeviceId,
+    seed.slug,
+    seed.name,
+    seed.muscleGroup,
+    JSON.stringify(seed.secondaryMuscles),
+    seed.equipment,
+    seed.modality,
+    0,
+    seed.instructions,
+  );
+
+  return base.id;
+};
+
+export const syncExerciseCatalogWithinTransaction = (originDeviceId: string) => {
+  exerciseCatalog.forEach((seed) => {
+    ensureStandardExerciseWithinTransaction(seed.slug, originDeviceId);
   });
 };
 
@@ -978,6 +1003,14 @@ const migrateDatabase = () => {
 
     if (getSchemaVersion() < 15) {
       migrateToV15();
+    }
+
+    if (getSchemaVersion() < 16) {
+      migrateToV16();
+    }
+
+    if (getSchemaVersion() < 17) {
+      migrateToV17();
     }
 
     recordDiagnosticEvent({
@@ -1172,6 +1205,7 @@ export const getUserPreferences = () =>
     week_starts_on: 0 | 1;
     auto_backup_enabled: number;
     auto_backup_last_exported_at: string | null;
+    feature_tour_state_json: string;
   }>('SELECT * FROM user_preferences ORDER BY created_at LIMIT 1');
 
 export const getNotificationPreferences = () =>

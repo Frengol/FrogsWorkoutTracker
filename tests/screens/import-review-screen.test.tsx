@@ -204,6 +204,47 @@ describe('ImportReviewScreen', () => {
     keyboardSpy.mockRestore();
   });
 
+  it('filters replacement candidates by primary muscle without offering custom creation', () => {
+    const candidates = [
+      {
+        ...placeholderExercise,
+        id: 'exercise-existing-back',
+        name: 'Remada baixa',
+        muscleGroup: 'back',
+        equipment: 'cable',
+        isCustom: false,
+      },
+      {
+        ...placeholderExercise,
+        id: 'exercise-existing-chest',
+        name: 'Supino reto',
+        muscleGroup: 'chest',
+        equipment: 'barbell',
+        isCustom: false,
+      },
+    ];
+    (listExercises as jest.Mock).mockImplementation(
+      ({ muscleGroup = 'all', limit }: { muscleGroup?: string; limit?: number }) => {
+        const filtered = muscleGroup === 'all'
+          ? candidates
+          : candidates.filter((exercise) => exercise.muscleGroup === muscleGroup);
+        return typeof limit === 'number' ? filtered.slice(0, limit) : filtered;
+      },
+    );
+
+    const screen = renderScreen(<ImportReviewScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-import-review-replace-puxada-neutra'));
+    fireEvent.press(screen.getByTestId('btn-import-review-picker-filter'));
+    fireEvent.press(screen.getByTestId('item-import-review-picker-muscle-back'));
+
+    expect(listExercises).toHaveBeenLastCalledWith(expect.objectContaining({ muscleGroup: 'back' }));
+    expect(screen.getByTestId('item-import-review-picker-exercise-existing-back')).toBeTruthy();
+    expect(screen.queryByTestId('item-import-review-picker-exercise-existing-chest')).toBeNull();
+    expect(screen.queryByText('Novo exercício')).toBeNull();
+    expect(screen.getByText('Fechar')).toBeTruthy();
+  });
+
   it('keeps imported exercise edit fields reachable with measured focus and does not scroll the background for picker search', () => {
     jest.useFakeTimers();
     const keyboardShowListeners: Array<(event: { endCoordinates?: { height?: number } }) => void> = [];

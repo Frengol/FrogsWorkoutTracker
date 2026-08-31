@@ -74,7 +74,7 @@ import {
   undoCompleteSetEntry,
   updateSetEntryFields,
 } from '@/src/modules/workouts/service';
-import { act, fireEvent, renderScreen, waitFor } from '@/tests/utils/render';
+import { act, fireEvent, renderScreen, waitFor, within } from '@/tests/utils/render';
 import { useWorkoutUiStore } from '@/src/store/use-workout-ui-store';
 
 const KEYBOARD_SUGGESTION_GUARD_HEIGHT = 72;
@@ -294,6 +294,23 @@ describe('LiveWorkoutScreen', () => {
     expect(screen.queryByText('RPE')).toBeNull();
   });
 
+  it('binds each live tour phrase to the exact real control group', () => {
+    const screen = renderScreen(<LiveWorkoutScreen />);
+
+    const previousTarget = screen.getByTestId('tour-target-live-previous-set-1');
+    expect(within(previousTarget).getByTestId('btn-workout-live-previous-set-1')).toBeTruthy();
+
+    const setRowTarget = screen.getByTestId('tour-target-live-set-row-set-1');
+    expect(within(setRowTarget).getByTestId('btn-workout-live-set-type-set-1')).toBeTruthy();
+    expect(within(setRowTarget).getByTestId('input-workout-live-weight-set-1')).toBeTruthy();
+    expect(within(setRowTarget).getByTestId('input-workout-live-reps-set-1')).toBeTruthy();
+    expect(within(setRowTarget).getByTestId('btn-workout-live-complete-set-set-1')).toBeTruthy();
+
+    const controlsTarget = screen.getByTestId('tour-target-live-exercise-controls-we-1');
+    expect(within(controlsTarget).getByTestId('btn-workout-live-remove-exercise-we-1')).toBeTruthy();
+    expect(within(controlsTarget).getByTestId('btn-workout-live-drag-we-1')).toBeTruthy();
+  });
+
   it('keeps live kg and reps inputs scroll-friendly without recording touch or position metadata', () => {
     process.env.EXPO_PUBLIC_FROGS_DIAGNOSTICS = '1';
 
@@ -332,10 +349,17 @@ describe('LiveWorkoutScreen', () => {
 
     const editorStyle = StyleSheet.flatten(screen.getByTestId('input-workout-live-weight-set-2-editor').props.style);
 
+    expect(screen.getByTestId('input-workout-live-weight-set-2-editor').props.placeholder).toBe('');
     expect(editorStyle.textAlign).toBe('center');
     expect(editorStyle.textAlignVertical).toBe('center');
     expect(editorStyle.width).toBeUndefined();
     expect(editorStyle.height).toBeUndefined();
+
+    fireEvent.changeText(screen.getByTestId('input-workout-live-weight-set-2-editor'), '');
+
+    expect(screen.getByTestId('input-workout-live-weight-set-2-editor').props.caretHidden).toBe(false);
+    expect(screen.getByTestId('input-workout-live-weight-set-2-editor').props.placeholder).toBe('');
+    expect(screen.queryByTestId('input-workout-live-weight-set-2-empty-caret')).toBeNull();
   });
 
   it('measures live workout fields and scrolls only by offset when the keyboard opens', () => {
@@ -643,6 +667,18 @@ describe('LiveWorkoutScreen', () => {
     expect(applyPreviousValuesToSet).toHaveBeenCalledWith('set-2');
   });
 
+  it('limits the previous-values spotlight to the Anterior cell', () => {
+    const screen = renderScreen(<LiveWorkoutScreen />);
+    const target = screen.getByTestId('tour-target-live-previous-set-2');
+
+    expect(
+      target.findByProps({ testID: 'btn-workout-live-previous-set-2' }),
+    ).toBeTruthy();
+    expect(() =>
+      target.findByProps({ testID: 'btn-workout-live-set-type-set-2' }),
+    ).toThrow();
+  });
+
   it('keeps the previous history text centered inside the cell', () => {
     const screen = renderScreen(<LiveWorkoutScreen />);
 
@@ -880,6 +916,16 @@ describe('LiveWorkoutScreen', () => {
         textAlignVertical: 'center',
       }),
     );
+
+    fireEvent.press(screen.getByTestId('input-workout-history-edit-weight-set-2'));
+
+    expect(screen.getByTestId('input-workout-history-edit-weight-set-2-editor').props.placeholder).toBe('');
+
+    fireEvent.changeText(screen.getByTestId('input-workout-history-edit-weight-set-2-editor'), '');
+
+    expect(screen.getByTestId('input-workout-history-edit-weight-set-2-editor').props.caretHidden).toBe(false);
+    expect(screen.getByTestId('input-workout-history-edit-weight-set-2-editor').props.placeholder).toBe('');
+    expect(screen.queryByTestId('input-workout-history-edit-weight-set-2-empty-caret')).toBeNull();
   });
 
   it('measures history edit fields and scrolls only by offset when the keyboard opens', () => {
@@ -1033,6 +1079,21 @@ describe('LiveWorkoutScreen', () => {
         contextId: 'history-edit:workout-1',
       }),
     );
+  });
+
+  it('uses the shared primary-muscle filter while editing completed history', () => {
+    (useLocalSearchParams as jest.Mock).mockReturnValue({ workoutId: 'workout-1', mode: 'history-edit' });
+
+    const screen = renderScreen(<LiveWorkoutScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-workout-history-edit-open-picker'));
+    fireEvent.press(screen.getByTestId('btn-workout-history-edit-picker-filter'));
+    fireEvent.press(screen.getByTestId('item-workout-history-edit-picker-muscle-chest'));
+
+    expect(listExercises).toHaveBeenLastCalledWith(expect.objectContaining({ muscleGroup: 'chest' }));
+    expect(screen.getByText('Grupo primário: Peito')).toBeTruthy();
+    expect(screen.getByText('Novo exercício')).toBeTruthy();
+    expect(screen.getByText('Fechar')).toBeTruthy();
   });
 
   it('moves the history edit picker above the keyboard and keeps result taps working', () => {

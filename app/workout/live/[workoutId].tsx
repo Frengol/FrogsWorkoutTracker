@@ -6,9 +6,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   AppStateStatus,
-  Modal,
+  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -19,9 +18,20 @@ import { Swipeable } from 'react-native-gesture-handler';
 import type { FlatList as GestureFlatList } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { listExercises } from '@/src/modules/exercises/service';
+import { ExercisePickerModal } from '@/src/modules/exercises/exercise-picker-modal';
+import { createLiveFeatureTour } from '@/src/modules/feature-tours/definitions';
+import { useContextualFeatureTour } from '@/src/modules/feature-tours/use-contextual-feature-tour';
 import { getIdentitySnapshot } from '@/src/modules/identity/service';
-import { cancelScheduledNotification, scheduleRestTimerNotification, sendPrNotification } from '@/src/modules/notifications/service';
+import {
+  getRestAlertCapability,
+  type RestAlertCapability,
+} from '@/src/modules/notifications/access';
+import {
+  cancelScheduledNotification,
+  scheduleRestTimerNotification,
+  sendPrNotification,
+} from '@/src/modules/notifications/service';
+import { isRestOverlaySupported } from '@/src/modules/rest-overlay/service';
 import {
   formatKilometersInputFromMeters,
   isCardioExercise,
@@ -54,7 +64,9 @@ import {
   normalizeCardioDurationDigits,
   parseCardioDurationInput,
 } from '@/src/modules/workouts/session-meta';
+import { getOngoingWorkoutElapsedSeconds } from '@/src/modules/workouts/live-workout-clock';
 import { SeriesNumberInput } from '@/src/modules/workouts/series-number-input';
+import { PreviousValuesButton } from '@/src/modules/workouts/previous-values-button';
 import {
   LiveWorkoutAutosaveController,
   type LiveWorkoutMutation,
@@ -65,6 +77,7 @@ import { useAppBootstrap } from '@/src/shared/config/app-bootstrap';
 import { getEquipmentLabel, getMuscleGroupLabel, getWorkoutTitleLabel } from '@/src/shared/copy/labels';
 import { recordDiagnosticAction } from '@/src/shared/diagnostics/service';
 import { useAppDialog } from '@/src/shared/design/app-dialog';
+import { FeatureTourTarget } from '@/src/shared/design/feature-tour';
 import { MeasuredFocusProvider } from '@/src/shared/design/measured-focus';
 import {
   AppScreen,
@@ -78,9 +91,8 @@ import {
 } from '@/src/shared/design/ui';
 import { colors, radii, shadows, spacing, typography } from '@/src/shared/design/tokens';
 import { routes } from '@/src/shared/navigation/routes';
-import { diffInSeconds, formatDuration } from '@/src/shared/utils/date';
+import { formatDuration } from '@/src/shared/utils/date';
 import {
-  getKeyboardAwareBottomSheetStyles,
   KEYBOARD_SUGGESTION_GUARD_HEIGHT,
   useKeyboardHeight,
   useMeasuredListFocus,
@@ -270,13 +282,13 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
   const [exerciseNoteInputs, setExerciseNoteInputs] = useState<Record<string, string>>(() => buildExerciseNoteInputState(model));
   const [workoutNoteInput, setWorkoutNoteInput] = useState(() => model?.workout.generalNote ?? '');
   const [cardioInputs, setCardioInputs] = useState<Record<string, CardioInputDraft>>(() => buildCardioInputState(model));
-  const [elapsedSeconds, setElapsedSeconds] = useState(() => (model ? diffInSeconds(model.workout.startedAt) : 0));
   const [exercisePickerMode, setExercisePickerMode] = useState<ExercisePickerMode>(null);
-  const [exerciseSearch, setExerciseSearch] = useState('');
   const [isAppActive, setIsAppActive] = useState(() => isVisibleAppState(AppState.currentState));
   const [hasAutosaveError, setHasAutosaveError] = useState(false);
   const keyboardHeight = useKeyboardHeight(true);
   const exerciseListRef = useRef<GestureFlatList<ExerciseRow> | null>(null);
+  const currentExerciseScrollOffsetRef = useRef(0);
+  const tourInitialScrollOffsetRef = useRef(0);
   const setInputsRef = useRef(setInputs);
   const exerciseNoteInputsRef = useRef(exerciseNoteInputs);
   const workoutNoteInputRef = useRef(workoutNoteInput);
@@ -299,8 +311,15 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
   }
   const restScheduleGenerationRef = useRef(0);
   const staleRestScheduleDispositionsRef = useRef(new Map<number, RestScheduleDisposition>());
-  const [, setTick] = useState(Date.now());
+  const [clockNowMs, setClockNowMs] = useState(Date.now);
+  const elapsedSeconds = model
+    ? getOngoingWorkoutElapsedSeconds(model.workout.startedAt, clockNowMs, model.workout.durationSeconds)
+    : 0;
   const [keepAwakeEnabled, setKeepAwakeEnabled] = useState(() => getIdentitySnapshot().preferences?.keepAwake ?? true);
+  const [restAlertCapability, setRestAlertCapability] = useState<RestAlertCapability | null>(null);
+  const [restTimerNotificationsEnabled, setRestTimerNotificationsEnabled] = useState(
+    () => getIdentitySnapshot().notifications?.restTimerNotificationEnabled ?? true,
+  );
   const pushPrMessage = useWorkoutUiStore((state) => state.pushPrMessage);
   const restEndsAt = useWorkoutUiStore((state) => state.restEndsAt);
   const restFinishedAt = useWorkoutUiStore((state) => state.restFinishedAt);
@@ -314,7 +333,6 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
   const restListGuard = remainingRest > 0 || isRestFinished ? REST_TIMER_LIST_GUARD_HEIGHT : 0;
   const keyboardListGuard = keyboardHeight > 0 ? keyboardHeight + KEYBOARD_SUGGESTION_GUARD_HEIGHT : 0;
   const exerciseListBottomPadding = 180 + insets.bottom + Math.max(restListGuard, keyboardListGuard);
-  const modalCardBottomPadding = spacing.xxl + insets.bottom;
   const measuredListFocus = useMeasuredListFocus({
     listRef: exerciseListRef,
     viewportHeight,
@@ -331,6 +349,7 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
   } = measuredListFocus;
   const handleExerciseListScrollOffset = useCallback(
     (offset: number) => {
+      currentExerciseScrollOffsetRef.current = offset;
       handleListScrollOffset(offset);
     },
     [handleListScrollOffset],
@@ -341,19 +360,11 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
     }),
     [],
   );
-  const exercisePickerKeyboardStyles = getKeyboardAwareBottomSheetStyles({
-    keyboardHeight,
-    viewportHeight,
-    safeAreaBottom: insets.bottom,
-  });
-
   const reload = useCallback(() => {
     const next = getWorkoutLiveModel(workoutId);
     setModel(next);
     setKeepAwakeEnabled(getIdentitySnapshot().preferences?.keepAwake ?? true);
-    if (next) {
-      setElapsedSeconds(diffInSeconds(next.workout.startedAt));
-    }
+    setClockNowMs(Date.now());
   }, [workoutId]);
 
   const focusSetInExerciseList = useCallback(
@@ -389,12 +400,91 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
 
   useFocusEffect(reload);
 
+  const refreshRestAlertCapability = useCallback(async () => {
+    if (!restTimerNotificationsEnabled) {
+      return null;
+    }
+
+    const capability = await getRestAlertCapability();
+    setRestAlertCapability(capability);
+    return capability;
+  }, [restTimerNotificationsEnabled]);
+
+  const handleLiveTourExit = useCallback(async () => {
+    exerciseListRef.current?.scrollToOffset({
+      offset: tourInitialScrollOffsetRef.current,
+      animated: false,
+    });
+    // Keep the database-backed permission coordinator lazy until the live tour exits.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { presentRestAlertSetup } = require(
+      '@/src/modules/notifications/rest-alert-setup'
+    ) as typeof import('@/src/modules/notifications/rest-alert-setup');
+    await presentRestAlertSetup({
+      dialog,
+      onRestTimerEnabled: () => setRestTimerNotificationsEnabled(true),
+      onConfigured: async () => {
+        await refreshRestAlertCapability();
+      },
+    });
+  }, [dialog, refreshRestAlertCapability]);
+
+  const firstStrengthExercise = useMemo(
+    () => model?.exercises.find((exercise) => !isCardioExercise(exercise.exercise)) ?? null,
+    [model],
+  );
+  const firstStrengthSet = firstStrengthExercise?.sets[0] ?? null;
+  const firstStrengthSetId = firstStrengthSet?.id;
+  const firstLiveExerciseId =
+    firstStrengthExercise?.workoutExercise.id ?? model?.exercises[0]?.workoutExercise.id;
+  const isLiveWorkoutEmpty = (model?.exercises.length ?? 0) === 0;
+  const ensureWorkoutExerciseVisible = useCallback(
+    (workoutExerciseId: string) => {
+      const index = model?.exercises.findIndex(
+        (entry) => entry.workoutExercise.id === workoutExerciseId,
+      ) ?? -1;
+
+      if (index < 0) {
+        return;
+      }
+
+      exerciseListRef.current?.scrollToIndex({
+        index,
+        animated: false,
+        viewPosition: 0.08,
+      });
+    },
+    [model],
+  );
+  const liveFeatureTour = useMemo(
+    () => ({
+      ...createLiveFeatureTour({
+        hasStrengthSet: Boolean(firstStrengthSetId),
+        isEmpty: isLiveWorkoutEmpty,
+        firstSetId: firstStrengthSetId,
+        firstExerciseId: firstLiveExerciseId,
+        restTimerDisplayFormat,
+        supportsRestOverlay: Platform.OS === 'android' && isRestOverlaySupported(),
+        onExit: handleLiveTourExit,
+      }),
+      onStart: () => {
+        tourInitialScrollOffsetRef.current = currentExerciseScrollOffsetRef.current;
+      },
+    }),
+    [
+      firstLiveExerciseId,
+      firstStrengthSetId,
+      handleLiveTourExit,
+      isLiveWorkoutEmpty,
+      restTimerDisplayFormat,
+    ],
+  );
+  useContextualFeatureTour(liveFeatureTour, Boolean(model));
+
   useEffect(() => {
     const timer = setInterval(() => {
-      setTick(Date.now());
-      if (model) {
-        setElapsedSeconds(diffInSeconds(model.workout.startedAt));
-      }
+      const nowMs = Date.now();
+      setClockNowMs(nowMs);
     }, 1000);
     return () => clearInterval(timer);
   }, [model]);
@@ -460,10 +550,14 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
       const previousNotificationId = useWorkoutUiStore.getState().restNotificationId;
       cancelScheduledNotification(previousNotificationId).catch(() => undefined);
 
-      startRest(seconds, null, sourceSetId, targetWorkoutId);
-      scheduleRestTimerNotification(seconds, {
-        routeKey: 'workoutLive',
-        params: { workoutId: targetWorkoutId },
+      const endsAtMs = Date.now() + Math.max(0, seconds) * 1000;
+      startRest(seconds, null, sourceSetId, targetWorkoutId, endsAtMs);
+      scheduleRestTimerNotification({
+        endsAtMs,
+        target: {
+          routeKey: 'workoutLive',
+          params: { workoutId: targetWorkoutId },
+        },
       })
         .then((notificationId) => {
           attachScheduledRestNotification(generation, notificationId);
@@ -756,7 +850,9 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       setIsAppActive(isVisibleAppState(nextState));
       if (nextState === 'active') {
+        setClockNowMs(Date.now());
         markCurrentExpiredRest();
+        refreshRestAlertCapability().catch(() => undefined);
         return;
       }
 
@@ -766,7 +862,7 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
     return () => {
       subscription.remove();
     };
-  }, [markCurrentExpiredRest]);
+  }, [markCurrentExpiredRest, refreshRestAlertCapability]);
 
   useEffect(
     () =>
@@ -857,14 +953,13 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
     router.replace(routes.workout.finish(workoutId));
   };
 
-  const pickerResults = useMemo(() => {
-    const currentExerciseId = exercisePickerMode?.kind === 'replace' ? exercisePickerMode.currentExerciseId : null;
-    return listExercises({ search: exerciseSearch, limit: 20 }).filter((exercise) => exercise.id !== currentExerciseId);
-  }, [exercisePickerMode, exerciseSearch]);
+  const pickerExcludedExerciseIds = useMemo(
+    () => (exercisePickerMode?.kind === 'replace' ? [exercisePickerMode.currentExerciseId] : []),
+    [exercisePickerMode],
+  );
 
   const closeExercisePicker = () => {
     setExercisePickerMode(null);
-    setExerciseSearch('');
   };
 
   const selectExercise = (exerciseId: string) => {
@@ -935,7 +1030,11 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
               {getMuscleGroupLabel(item.exercise.muscleGroup)} · {getEquipmentLabel(item.exercise.equipment)}
             </Text>
           </Pressable>
-          <View style={styles.exerciseHeaderActions}>
+          <FeatureTourTarget
+            id={`tour-live-exercise-controls-${item.workoutExercise.id}`}
+            ensureVisible={() => ensureWorkoutExerciseVisible(item.workoutExercise.id)}
+            style={styles.exerciseHeaderActions}
+            testID={`tour-target-live-exercise-controls-${item.workoutExercise.id}`}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Remover exercício ${item.exercise.name}`}
@@ -955,7 +1054,7 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
               testID={`btn-workout-live-drag-${item.workoutExercise.id}`}>
               <Ionicons color={colors.textMuted} name="reorder-three-outline" size={20} />
             </Pressable>
-          </View>
+          </FeatureTourTarget>
         </View>
 
         <View style={styles.exerciseNoteRow}>
@@ -1109,6 +1208,10 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
                     </Pressable>
                   )}
                   testID={`swipe-workout-live-set-${set.id}`}>
+                  <FeatureTourTarget
+                    id={`tour-live-set-row-${set.id}`}
+                    ensureVisible={() => ensureWorkoutExerciseVisible(item.workoutExercise.id)}
+                    testID={`tour-target-live-set-row-${set.id}`}>
                   <View
                     ref={registerFocusable(getSetAnchorId(set.id))}
                     onLayout={registerFocusableLayout(getSetAnchorId(set.id))}
@@ -1138,24 +1241,28 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
                       <Text style={styles.seriesCellText}>{set.seriesLabel}</Text>
                     </Pressable>
 
-                    <Pressable
-                      accessibilityRole={set.previousMatch ? 'button' : undefined}
-                      accessibilityLabel={`Aplicar anterior na série ${set.seriesLabel}`}
-                      disabled={!set.previousMatch}
-                      onPress={() => {
-                        if (!flushLiveInputs()) {
-                          return;
-                        }
-                        clearProvisionalPrForCompletedSet(set.id);
-                        applyPreviousValuesToSet(set.id);
-                        reload();
-                      }}
-                      style={[styles.previousCell, set.id === activeSetId ? styles.previousCellActive : null]}
-                      testID={`btn-workout-live-previous-${set.id}`}>
-                      <Text style={[styles.previousCellText, !set.previousMatch ? styles.previousCellTextMuted : null]}>
-                        {set.previousMatchLabel}
-                      </Text>
-                    </Pressable>
+                    <FeatureTourTarget
+                      id={`tour-live-previous-${set.id}`}
+                      ensureVisible={() => ensureWorkoutExerciseVisible(item.workoutExercise.id)}
+                      style={styles.previousTourTarget}
+                      testID={`tour-target-live-previous-${set.id}`}>
+                      <PreviousValuesButton
+                        active={set.id === activeSetId}
+                        disabled={!set.previousMatch}
+                        label={set.previousMatchLabel}
+                        onPress={() => {
+                          if (!flushLiveInputs()) {
+                            return;
+                          }
+                          clearProvisionalPrForCompletedSet(set.id);
+                          applyPreviousValuesToSet(set.id);
+                          reload();
+                        }}
+                        seriesLabel={set.seriesLabel}
+                        style={styles.previousCellInsideTour}
+                        testID={`btn-workout-live-previous-${set.id}`}
+                      />
+                    </FeatureTourTarget>
 
                     <SeriesNumberInput
                       accessibilityLabel={`Kg da série ${set.seriesLabel}`}
@@ -1198,6 +1305,7 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
                       </Text>
                     </Pressable>
                   </View>
+                  </FeatureTourTarget>
                 </Swipeable>
               ))}
             </View>
@@ -1245,6 +1353,9 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
             scrollEventThrottle={16}
             testID="list-workout-live-exercises"
             ListEmptyComponent={
+              <FeatureTourTarget
+                id="tour-live-add-exercise"
+                testID="tour-target-live-add-exercise">
               <EmptyState
                 title="Adicione o primeiro exercício"
                 subtitle="Monte o treino com exercícios em sequência e registre cada série na tabela."
@@ -1258,6 +1369,7 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
                 testID="empty-workout-live-exercises"
                 actionTestID="btn-workout-live-open-picker-empty"
               />
+              </FeatureTourTarget>
             }
             ListFooterComponent={
               <View style={styles.footerContent}>
@@ -1339,6 +1451,11 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
         <View style={[styles.restTimer, { bottom: restTimerBottom }]}>
           <Text style={styles.restLabel}>Descanso</Text>
           <Text style={styles.restValue}>{formatRestTimerCountdown(remainingRest, restTimerDisplayFormat)}</Text>
+          {restAlertCapability === 'best_effort' ? (
+            <Text style={styles.restAlertHint}>O alerta do sistema pode atrasar.</Text>
+          ) : restAlertCapability === 'blocked' ? (
+            <Text style={styles.restAlertHint}>Notificações do sistema bloqueadas.</Text>
+          ) : null}
           <View style={styles.restActions}>
             <SecondaryButton label="-15s" onPress={() => { handleAdjustRest(-15).catch(() => undefined); }} style={{ flex: 1 }} />
             <SecondaryButton label="+15s" onPress={() => { handleAdjustRest(15).catch(() => undefined); }} style={{ flex: 1 }} />
@@ -1347,71 +1464,29 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
         </View>
       ) : null}
 
-      <Modal
-        animationType="slide"
-        transparent
+      <ExercisePickerModal
+        backdropTestID="modal-workout-live-exercise-picker-backdrop"
+        excludedExerciseIds={pickerExcludedExerciseIds}
+        modalTestID="modal-workout-live-exercise-picker"
+        onClose={closeExercisePicker}
+        onCreateCustom={(initialName) => {
+          if (!flushLiveInputs()) {
+            return;
+          }
+          closeExercisePicker();
+          router.push(
+            routes.exercises.custom({
+              ...(initialName ? { initialName } : {}),
+              returnTo: 'workoutLive',
+              workoutId,
+            }),
+          );
+        }}
+        onSelectExercise={(exercise) => selectExercise(exercise.id)}
+        testIDPrefix="workout-live-picker"
+        title={exercisePickerMode?.kind === 'replace' ? 'Trocar exercício' : 'Adicionar exercício'}
         visible={exercisePickerMode != null}
-        onRequestClose={closeExercisePicker}>
-        <Pressable
-          style={[styles.modalBackdrop, exercisePickerKeyboardStyles.backdropStyle]}
-          onPress={closeExercisePicker}
-          testID="modal-workout-live-exercise-picker-backdrop">
-          <Pressable
-            style={[styles.modalCard, exercisePickerKeyboardStyles.cardStyle, { paddingBottom: modalCardBottomPadding }]}
-            onPress={() => undefined}
-            testID="modal-workout-live-exercise-picker">
-            <Text style={styles.modalTitle}>
-              {exercisePickerMode?.kind === 'replace' ? 'Trocar exercício' : 'Adicionar exercício'}
-            </Text>
-            <Field
-              label="Buscar exercício"
-              value={exerciseSearch}
-              onChangeText={setExerciseSearch}
-              placeholder="Digite o nome do exercício"
-              containerTestID="input-workout-live-picker-search"
-            />
-
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              style={styles.modalList}
-              contentContainerStyle={styles.modalListContent}
-              testID="list-workout-live-picker-results">
-              {pickerResults.map((exercise) => (
-                <Pressable
-                  key={exercise.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Selecionar ${exercise.name}`}
-                  onPress={() => selectExercise(exercise.id)}
-                  style={styles.modalListItem}
-                  testID={`item-workout-live-picker-${exercise.id}`}>
-                  <Text style={styles.modalListTitle}>{exercise.name}</Text>
-                  <Text style={styles.modalListSubtitle}>
-                    {getMuscleGroupLabel(exercise.muscleGroup)} · {getEquipmentLabel(exercise.equipment)}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-
-            <View style={styles.modalActions}>
-              <SecondaryButton label="Novo exercício" onPress={() => {
-                const initialName = exerciseSearch.trim();
-                if (!flushLiveInputs()) {
-                  return;
-                }
-                closeExercisePicker();
-                router.push(
-                  routes.exercises.custom({
-                    ...(initialName ? { initialName } : {}),
-                    returnTo: 'workoutLive',
-                    workoutId,
-                  }),
-                );
-              }} style={{ flex: 1 }} />
-              <PrimaryButton label="Fechar" onPress={closeExercisePicker} style={{ flex: 1 }} />
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      />
     </AppScreen>
   );
 }
@@ -1645,30 +1720,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.text,
   },
-  previousCell: {
+  previousTourTarget: {
     flex: 1.6,
-    minHeight: 36,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.input,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.sm,
   },
-  previousCellActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.panel,
-  },
-  previousCellText: {
-    fontFamily: typography.body,
-    fontSize: 13,
-    color: colors.text,
-    textAlign: 'center',
+  previousCellInsideTour: {
+    flex: 0,
     width: '100%',
-  },
-  previousCellTextMuted: {
-    color: colors.textMuted,
   },
   cellInput: {
     flex: 1,
@@ -1766,6 +1823,12 @@ const styles = StyleSheet.create({
     width: '100%',
     textAlign: 'center',
   },
+  restAlertHint: {
+    color: colors.textMuted,
+    fontFamily: typography.body,
+    fontSize: 12,
+    textAlign: 'center',
+  },
   restEndedValue: {
     fontFamily: typography.bodySemi,
     color: colors.text,
@@ -1776,58 +1839,5 @@ const styles = StyleSheet.create({
   restActions: {
     flexDirection: 'row',
     gap: spacing.sm,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: colors.overlay,
-    justifyContent: 'flex-end',
-  },
-  modalCard: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radii.xl,
-    borderTopRightRadius: radii.xl,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.xxl,
-    gap: spacing.md,
-    maxHeight: '80%',
-    borderTopWidth: 1,
-    borderColor: colors.borderStrong,
-  },
-  modalTitle: {
-    fontFamily: typography.heading,
-    color: colors.text,
-    fontSize: 22,
-  },
-  modalList: {
-    flexShrink: 1,
-    flexGrow: 0,
-    maxHeight: 320,
-  },
-  modalListContent: {
-    gap: spacing.sm,
-    paddingBottom: spacing.xs,
-  },
-  modalListItem: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.md,
-    backgroundColor: colors.surfaceAlt,
-    padding: spacing.md,
-    gap: spacing.xs,
-  },
-  modalListTitle: {
-    fontFamily: typography.bodyStrong,
-    color: colors.text,
-    fontSize: 16,
-  },
-  modalListSubtitle: {
-    fontFamily: typography.body,
-    color: colors.textMuted,
-    fontSize: 13,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    gap: spacing.md,
   },
 });

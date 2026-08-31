@@ -1,4 +1,7 @@
-import { summarizeLiveWorkoutClock } from '@/src/modules/workouts/live-workout-clock';
+import {
+  getOngoingWorkoutElapsedSeconds,
+  summarizeLiveWorkoutClock,
+} from '@/src/modules/workouts/live-workout-clock';
 
 describe('live workout clock diagnostics', () => {
   const now = '2026-08-09T17:42:10.000Z';
@@ -15,5 +18,18 @@ describe('live workout clock diagnostics', () => {
       clockState,
       clockDeltaBand,
     });
+  });
+
+  it.each([
+    ['2026-08-09T17:30:00.000Z', 1786297330000, 730],
+    ['2026-08-09T17:42:10.000Z', 1786297330000, 0],
+    ['2026-08-09T17:50:00.000Z', 1786297330000, 0],
+  ])('calculates the same ongoing duration from startedAt (%s)', (startedAt, nowMs, expected) => {
+    expect(getOngoingWorkoutElapsedSeconds(startedAt, nowMs)).toBe(expected);
+  });
+
+  it('uses a finite persisted fallback only when startedAt is invalid', () => {
+    expect(getOngoingWorkoutElapsedSeconds('not-a-date', 1786297330000, 42)).toBe(42);
+    expect(getOngoingWorkoutElapsedSeconds('not-a-date', 1786297330000, Number.NaN)).toBe(0);
   });
 });

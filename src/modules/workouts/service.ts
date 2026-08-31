@@ -2340,11 +2340,15 @@ const rebuildExerciseHistorySnapshots = () => {
   });
 };
 
+export const rebuildExerciseHistorySnapshotsWithinTransaction = () => {
+  database.runSync('DELETE FROM exercise_history_snapshots');
+  rebuildExerciseHistorySnapshots();
+};
+
 const rebuildCompletedWorkoutDerivedDataRows = () => {
   database.runSync('DELETE FROM pr_records');
-  database.runSync('DELETE FROM exercise_history_snapshots');
   rebuildPrRecords();
-  rebuildExerciseHistorySnapshots();
+  rebuildExerciseHistorySnapshotsWithinTransaction();
 };
 
 const rebuildCompletedWorkoutDerivedDataInternal = () => {

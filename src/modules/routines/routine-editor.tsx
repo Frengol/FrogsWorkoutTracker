@@ -485,6 +485,7 @@ export const RoutineEditor = ({ routineId }: { routineId?: string }) => {
               onChangeText={onChange}
               measuredFocusId="routine-name"
               placeholder="Ex.: Superior A"
+              testID="input-routine-editor-name"
             />
           )}
         />

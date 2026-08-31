@@ -19,7 +19,8 @@ Escolha a versão e acesse os links oficiais para baixar:
 
 ## Principais funcionalidades
 
-- **Timer de descanso com overlay** — durante o treino, se ativado, um timer aparece sobre a tela. Quando o tempo acaba, o app te envia uma notificação para voltar ao treino.
+- **Dicas guiadas contextuais** — na primeira visita a cada seção, um spotlight azul destaca os controles reais e explica os principais atalhos. Quando necessário, o treino ao vivo também usa prévias somente visuais da tabela de séries e do overlay de descanso, sem alterar a sessão.
+- **Timer de descanso com overlay** — durante o treino, se ativado, um timer aparece sobre a tela. No Android, o Frogs usa o mesmo prazo absoluto para o contador e para a notificação; com “Alarmes e lembretes” liberado, o alerta pontual usa o canal de alta importância. Sem esse acesso, o treino continua funcionando, mas o aviso pode atrasar.
 - **Biblioteca com mais de 300 exercícios prontos.**
 - **Importação e exportação de uma ou múltiplas rotinas em formato JSON.**
 - **Compartilhamento de treinos individuais ou múltiplos treinos em CSV**
@@ -31,7 +32,7 @@ Escolha a versão e acesse os links oficiais para baixar:
 - Tela de progresso com visões: Visão geral, Exercícios, Músculos e Medidas corporais.
 - Relatórios mensais e anuais gerados automaticamente a partir dos seus dados.
 - Backup manual, backup nativo Android opcional e restauração local completa dos dados.
-- Notificações locais para timer de descanso, recordes pessoais e lembretes de treino.
+- Notificações locais para timer de descanso, recordes pessoais e lembretes de treino. Em **Configurações > Notificações**, o Frogs mostra `Alertas pontuais liberados`, `Alertas podem atrasar` ou `Notificações bloqueadas` e oferece o caminho para corrigir o acesso.
 
 ---
 
@@ -43,18 +44,24 @@ Pré-requisitos mínimos:
 - Android 7.0 (API 24) ou superior
 - Permissão para instalar apps de fontes externas (ativar uma vez na instalação manual)
 
+Para testes locais com logs técnicos, use `npm run android:apk:diagnostics`. Esse build usa sempre a chave diagnóstica local fixa e gera `android/app/build/outputs/apk/diagnostics/FrogsWorkoutTracker-diagnostics.apk`; se a chave não estiver disponível ou não for a esperada, o build falha sem trocar de assinatura. Os APKs de distribuição continuam usando a assinatura release.
+
+No Android, o Frogs se adapta à rotação, tablets, dobráveis e janelas redimensionadas; no iPhone, a experiência continua em retrato.
+
 ---
 
 ## Primeiros passos
 
 1. Abra o Frogs.
-2. Um onboarding rápido vai te guiar — sem cadastro, sem e-mail, sem senha.
+2. Um onboarding rápido vai te guiar — sem cadastro, sem e-mail, sem senha. Na primeira visita, cada seção também apresenta dicas breves sobre seus próprios controles.
 3. Você cai na tela principal com 4 abas:
    - **Home** — visão geral, atalhos e acesso rápido para iniciar treino.
    - **Biblioteca** — suas rotinas salvas e todos os exercícios disponíveis.
    - **Progresso** — gráficos, estatísticas e medidas corporais.
    - **Perfil** — configurações, histórico completo, backup e privacidade.
 4. O botão azul flutuante no canto inferior direito inicia um treino.
+
+Ao sair das dicas do primeiro treino ao vivo, o Frogs explica junto os acessos de **Notificações** e **Alarmes e lembretes**. Você decide se quer configurá-los naquele momento; o app não solicita esses acessos automaticamente ao abrir ou registrar uma série. As dicas podem ser reexibidas em **Perfil > Configurações**.
 
 ---
 
@@ -71,7 +78,7 @@ Para compartilhar um treino realizado: toque em compartilhar no final do treino 
 
 Para compartilhar múltiplos treinos: acesse **Privacidade e Dados**, escolha a exportação de treinos e selecione os registros que deseja compartilhar.
 
-Para importar um treino realizado: toque no botão de importação nos treinamentos históricos, selecione o arquivo CSV recebido e revise os exercícios importados antes de salvar.
+Para importar um treino realizado: toque no botão de importação nos treinamentos históricos e selecione o CSV recebido. O Frogs associa identidades seguras automaticamente e solicita revisão somente quando houver uma pendência.
 
 
 ## Rotinas
@@ -87,7 +94,7 @@ Para compartilhar uma rotina: abra a rotina, toque em compartilhar, escolha What
 
 Para compartilhar múltiplas rotinas: acesse **Privacidade e Dados**, escolha a exportação de rotinas e selecione as rotinas que deseja compartilhar.
 
-Para importar uma rotina: toque no botão de importação na Biblioteca, selecione o arquivo JSON recebido e revise os exercícios importados antes de salvar.
+Para importar uma rotina: toque no botão de importação na Biblioteca e selecione o JSON recebido. O Frogs associa identidades seguras automaticamente e solicita revisão somente quando houver uma pendência.
 
 ---
 
@@ -106,12 +113,14 @@ A aba Progresso mostra:
 
 O Frogs mantém seus dados seguros localmente. Você pode:
 
-- **Fazer backup completo** — gera um arquivo `frog-backup-v1.json` com os dados do app, sem incluir os arquivos de fotos e vídeos anexados. Salve esse arquivo em um lugar seguro.
+- **Fazer backup completo** — gera um arquivo `frogs-backup-AAAA-MM-DD-HH-mm.json` com os dados do app, sem incluir os arquivos de fotos e vídeos anexados. Salve esse arquivo em um lugar seguro.
 - **Ativar backup nativo Android** — permite que o Android/Google Drive salve um backup opcional dos dados do app, sem fotos, vídeos ou metadados de mídia. O Frogs não tem acesso nem gerencia essa cópia na nuvem.
-- **Restaurar backup** — selecione o arquivo de backup, confirme a substituição da base atual e revise os exercícios necessários antes de salvar. Exercícios padrão idênticos aos do Frogs são reconhecidos automaticamente.
-- **Importar treinos** — exporte seu histórico do Frogs ou até do Hevy em CSV, revise os exercícios importados e salve quando estiver tudo certo.
+- **Restaurar backup** — selecione a cópia de segurança JSON, confirme a substituição da base atual e revise somente os exercícios que não puderem ser reconhecidos com segurança. Exercícios padrão são reconhecidos pelo slug oficial e personalizados locais equivalentes são reutilizados automaticamente.
+- **Importar treinos** — exporte seu histórico do Frogs ou até do Hevy em CSV; o Frogs reconhece automaticamente identidades seguras e mostra para revisão apenas as pendências reais.
 - **Exportar treinos em CSV** — compartilhe treinos individuais ou múltiplos treinos com outros apps; arquivos gerados pelo Frogs incluem os dados do exercício, como músculos secundários, equipamento, modalidade e instruções.
 - **Exportar rotinas em JSON** — compartilhe uma rotina ou múltiplas rotinas salvas, mantendo exercícios, pastas, notas, descanso e séries alvo.
+
+As exportações manuais usam o horário local no nome: `frogs-workouts-AAAA-MM-DD-HH-mm.csv`, `frogs-routines-AAAA-MM-DD-HH-mm.json`, `frogs-measurements-AAAA-MM-DD-HH-mm.csv` e `frogs-backup-AAAA-MM-DD-HH-mm.json`. Se houver mais de uma no mesmo minuto, o Frogs acrescenta `-2`, `-3` e assim por diante. Os metadados internos permitem importar pelo conteúdo mesmo depois de renomear o arquivo; formatos antigos do Frogs continuam aceitos.
 
 Tudo isso está disponível na tela **Privacidade e Dados**, acessível pelo Perfil.
 

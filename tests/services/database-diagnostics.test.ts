@@ -4,7 +4,7 @@ jest.mock('expo-sqlite', () => {
     runSync: jest.fn(),
     getFirstSync: jest.fn((sql: string) => {
       if (sql === 'PRAGMA user_version') {
-        return { user_version: 15 };
+        return { user_version: 16 };
       }
 
       if (sql === 'SELECT value FROM app_meta WHERE key = ?') {
@@ -135,7 +135,7 @@ describe('database diagnostics', () => {
       operation: 'database.initialize',
       phase: 'start',
     });
-    expect(setDiagnosticContext).toHaveBeenCalledWith({ schemaVersion: 15 });
+    expect(setDiagnosticContext).toHaveBeenCalledWith({ schemaVersion: 16 });
     expect(recordDiagnosticEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         scope: 'database',
@@ -148,7 +148,7 @@ describe('database diagnostics', () => {
         scope: 'database',
         operation: 'database.initialize',
         phase: 'success',
-        detail: expect.objectContaining({ schemaVersion: 15 }),
+        detail: expect.objectContaining({ schemaVersion: 16 }),
       }),
     );
   });

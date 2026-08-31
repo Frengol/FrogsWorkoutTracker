@@ -97,6 +97,121 @@ export type DiagnosticEventInput = {
   coalesce?: boolean;
 };
 
+export const FEATURE_TOUR_DIAGNOSTIC_OPERATIONS = [
+  'featureTour.stepShown',
+  'featureTour.stepExited',
+  'featureTour.targetPrepared',
+  'featureTour.targetMeasured',
+  'featureTour.targetMeasureRetry',
+  'featureTour.targetMeasureFailed',
+  'featureTour.cutoutCalculated',
+  'featureTour.cardPlaced',
+] as const;
+
+export type FeatureTourDiagnosticOperation = (typeof FEATURE_TOUR_DIAGNOSTIC_OPERATIONS)[number];
+
+export const FEATURE_TOUR_DIAGNOSTIC_STEP_KEYS = [
+  'home.next_action',
+  'home.workout_shortcut',
+  'home.unknown',
+  'library.modes',
+  'library.search',
+  'library.filters',
+  'library.create',
+  'library.share',
+  'library.unknown',
+  'progress.views',
+  'progress.periods',
+  'progress.unknown',
+  'profile.settings',
+  'profile.history',
+  'profile.history_menu',
+  'profile.unknown',
+  'live.add_exercise',
+  'live.previous_demo',
+  'live.set_demo',
+  'live.exercise_demo',
+  'live.previous',
+  'live.set_row',
+  'live.exercise_controls',
+  'live.overlay_preview',
+  'live.overlay_settings',
+  'live.unknown',
+  'settings.rest_format',
+  'settings.rest_alerts',
+  'settings.unknown',
+  'finish.share',
+  'finish.save',
+  'finish.update_routine',
+  'finish.unknown',
+] as const;
+
+export type FeatureTourDiagnosticStepKey = (typeof FEATURE_TOUR_DIAGNOSTIC_STEP_KEYS)[number];
+
+export type FeatureTourDiagnosticDetail = {
+  tourKey?: 'home' | 'library' | 'progress' | 'profile' | 'live' | 'settings' | 'finish';
+  stepKey?: FeatureTourDiagnosticStepKey;
+  attempt?: number;
+  measurementCycle?: number;
+  measurementMethod?: 'measure_in_window_pair';
+  coordinateSpace?: 'tour_host';
+  targetKind?: 'registered' | 'preview';
+  issue?:
+    | 'target_missing'
+    | 'zero_size'
+    | 'outside_viewport'
+    | 'clipped'
+    | 'unstable'
+    | 'measurement_failed'
+    | 'registration_replaced'
+    | 'scroll_unsettled'
+    | 'timeout'
+    | 'stale';
+  exitReason?: 'next' | 'back' | 'closed' | 'completed' | 'disabled' | 'target_unavailable';
+  placement?: 'above' | 'below' | 'left' | 'right';
+  targetX?: number;
+  targetY?: number;
+  targetWidth?: number;
+  targetHeight?: number;
+  targetWindowX?: number;
+  targetWindowY?: number;
+  targetWindowWidth?: number;
+  targetWindowHeight?: number;
+  hostX?: number;
+  hostY?: number;
+  hostWidth?: number;
+  hostHeight?: number;
+  cutoutX?: number;
+  cutoutY?: number;
+  cutoutWidth?: number;
+  cutoutHeight?: number;
+  cardX?: number;
+  cardY?: number;
+  cardWidth?: number;
+  cardHeight?: number;
+  windowWidth?: number;
+  windowHeight?: number;
+  screenWidth?: number;
+  screenHeight?: number;
+  pixelRatio?: number;
+  fontScale?: number;
+  insetTop?: number;
+  insetRight?: number;
+  insetBottom?: number;
+  insetLeft?: number;
+  scrollStartY?: number;
+  scrollRequestedY?: number;
+  scrollSettledY?: number;
+  didScroll?: boolean;
+  scrollSettled?: boolean;
+  registrationGeneration?: number;
+  mismatchDp?: number;
+  stable?: boolean;
+  outsideViewport?: boolean;
+  clipped?: boolean;
+  overlapsTarget?: boolean;
+};
+
 type DiagnosticOperationInput = Omit<DiagnosticEventInput, 'phase' | 'operationId' | 'error'> & {
   errorCode?: string;
 };
@@ -200,6 +315,126 @@ const sanitizeDetail = (detail: unknown) => {
     }
 
     if (typeof value === 'string' && SAFE_TECHNICAL_ENUM_VALUES.has(value)) {
+      sanitized[key] = value;
+    }
+  });
+
+  return Object.keys(sanitized).length > 0 ? sanitized : undefined;
+};
+
+const featureTourDiagnosticOperations = new Set<string>(FEATURE_TOUR_DIAGNOSTIC_OPERATIONS);
+const featureTourDiagnosticStepKeys = new Set<string>(FEATURE_TOUR_DIAGNOSTIC_STEP_KEYS);
+const featureTourDiagnosticTours = new Set<string>([
+  'home',
+  'library',
+  'progress',
+  'profile',
+  'live',
+  'settings',
+  'finish',
+]);
+const featureTourDiagnosticStringValues: Partial<Record<keyof FeatureTourDiagnosticDetail, Set<string>>> = {
+  measurementMethod: new Set(['measure_in_window_pair']),
+  coordinateSpace: new Set(['tour_host']),
+  targetKind: new Set(['registered', 'preview']),
+  issue: new Set([
+    'target_missing',
+    'zero_size',
+    'outside_viewport',
+    'clipped',
+    'unstable',
+    'measurement_failed',
+    'registration_replaced',
+    'scroll_unsettled',
+    'timeout',
+    'stale',
+  ]),
+  exitReason: new Set(['next', 'back', 'closed', 'completed', 'disabled', 'target_unavailable']),
+  placement: new Set(['above', 'below', 'left', 'right']),
+};
+const featureTourDiagnosticBooleanKeys = new Set<keyof FeatureTourDiagnosticDetail>([
+  'stable',
+  'outsideViewport',
+  'clipped',
+  'overlapsTarget',
+  'didScroll',
+  'scrollSettled',
+]);
+const featureTourDiagnosticNumericKeys = new Set<keyof FeatureTourDiagnosticDetail>([
+  'attempt',
+  'measurementCycle',
+  'targetX',
+  'targetY',
+  'targetWidth',
+  'targetHeight',
+  'targetWindowX',
+  'targetWindowY',
+  'targetWindowWidth',
+  'targetWindowHeight',
+  'hostX',
+  'hostY',
+  'hostWidth',
+  'hostHeight',
+  'cutoutX',
+  'cutoutY',
+  'cutoutWidth',
+  'cutoutHeight',
+  'cardX',
+  'cardY',
+  'cardWidth',
+  'cardHeight',
+  'windowWidth',
+  'windowHeight',
+  'screenWidth',
+  'screenHeight',
+  'pixelRatio',
+  'fontScale',
+  'insetTop',
+  'insetRight',
+  'insetBottom',
+  'insetLeft',
+  'scrollStartY',
+  'scrollRequestedY',
+  'scrollSettledY',
+  'registrationGeneration',
+  'mismatchDp',
+]);
+
+const sanitizeFeatureTourDiagnosticDetail = (detail: FeatureTourDiagnosticDetail | undefined) => {
+  if (!detail) {
+    return undefined;
+  }
+
+  const sanitized: Record<string, DiagnosticDetailValue> = {};
+
+  (Object.entries(detail) as [keyof FeatureTourDiagnosticDetail, unknown][]).forEach(([key, value]) => {
+    if (key === 'tourKey' && typeof value === 'string' && featureTourDiagnosticTours.has(value)) {
+      sanitized[key] = value;
+      return;
+    }
+
+    if (key === 'stepKey' && typeof value === 'string' && featureTourDiagnosticStepKeys.has(value)) {
+      sanitized[key] = value;
+      return;
+    }
+
+    if (featureTourDiagnosticBooleanKeys.has(key) && typeof value === 'boolean') {
+      sanitized[key] = value;
+      return;
+    }
+
+    if (
+      featureTourDiagnosticNumericKeys.has(key) &&
+      typeof value === 'number' &&
+      Number.isFinite(value) &&
+      Math.abs(value) <= 1_000_000
+    ) {
+      sanitized[key] = value;
+      return;
+    }
+
+    const allowedStrings = featureTourDiagnosticStringValues[key];
+    if (allowedStrings && typeof value === 'string' && allowedStrings.has(value)) {
       sanitized[key] = value;
     }
   });
@@ -417,7 +652,10 @@ const shouldCoalesceEvent = (event: DiagnosticEvent, enabled: boolean) => {
   return false;
 };
 
-export const recordDiagnosticEvent = (input: DiagnosticEventInput) => {
+const recordSanitizedDiagnosticEvent = (
+  input: DiagnosticEventInput,
+  detail: Record<string, DiagnosticDetailValue> | undefined,
+) => {
   if (!isDiagnosticsEnabled()) {
     return null;
   }
@@ -428,7 +666,6 @@ export const recordDiagnosticEvent = (input: DiagnosticEventInput) => {
     ? input.phase
     : 'state';
   const entity = getEntityAlias(input.entity, session);
-  const detail = sanitizeDetail(input.detail);
   const operationId = input.operationId ?? diagnosticOperationStack.at(-1);
   const event: DiagnosticEvent = {
     version: DIAGNOSTIC_EXPORT_VERSION,
@@ -455,6 +692,35 @@ export const recordDiagnosticEvent = (input: DiagnosticEventInput) => {
   diagnosticEvents = [...diagnosticEvents, event].slice(-DIAGNOSTIC_MEMORY_MAX_EVENTS);
   appendPersistedEvent(event, session);
   return event;
+};
+
+export const recordDiagnosticEvent = (input: DiagnosticEventInput) =>
+  recordSanitizedDiagnosticEvent(input, sanitizeDetail(input.detail));
+
+export const recordAllowlistedFeatureTourDiagnosticEvent = ({
+  operation,
+  phase,
+  level,
+  detail,
+}: {
+  operation: FeatureTourDiagnosticOperation;
+  phase: DiagnosticPhase;
+  level?: DiagnosticLevel;
+  detail?: FeatureTourDiagnosticDetail;
+}) => {
+  if (!featureTourDiagnosticOperations.has(operation)) {
+    return null;
+  }
+
+  return recordSanitizedDiagnosticEvent(
+    {
+      scope: 'app',
+      operation,
+      phase,
+      level,
+    },
+    sanitizeFeatureTourDiagnosticDetail(detail),
+  );
 };
 
 const createOperationId = () => {

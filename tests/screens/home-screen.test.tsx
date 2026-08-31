@@ -9,7 +9,7 @@ jest.mock('@/src/modules/app-update/service', () => ({
 }));
 
 import { router } from 'expo-router';
-import { StyleSheet } from 'react-native';
+import { AppState, StyleSheet } from 'react-native';
 
 import HomeScreen from '@/app/(tabs)/home';
 import { useAppUpdateStatus } from '@/src/modules/app-update/service';
@@ -43,6 +43,11 @@ const createSnapshot = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('HomeScreen', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
   beforeEach(() => {
     clearHomeSuccessNotice();
     jest.clearAllMocks();
@@ -347,6 +352,7 @@ describe('HomeScreen', () => {
         activeWorkout: {
           id: 'workout-1',
           title: 'Upper Blue',
+          startedAt: '2026-08-09T17:30:00.000Z',
           durationSeconds: 900,
         },
       }),
@@ -358,6 +364,64 @@ describe('HomeScreen', () => {
 
     expect(screen.getByText('Treino em andamento encontrado')).toBeTruthy();
     expect(router.push).toHaveBeenCalledWith(routes.workout.live('workout-1'));
+  });
+
+  it('shows the ongoing duration from startedAt instead of the persisted zero', () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-08-09T17:42:10.000Z'));
+    (getDashboardSnapshot as jest.Mock).mockReturnValue(
+      createSnapshot({
+        activeWorkout: {
+          id: 'workout-1',
+          title: 'Upper Blue',
+          startedAt: '2026-08-09T17:30:00.000Z',
+          durationSeconds: 0,
+        },
+      }),
+    );
+
+    const screen = renderScreen(<HomeScreen />);
+
+    expect(screen.getByText('Upper Blue aberto há 12m 10s')).toBeTruthy();
+
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+
+    expect(screen.getByText('Upper Blue aberto há 12m 11s')).toBeTruthy();
+  });
+
+  it('recalculates the active duration immediately when the app returns to the foreground', () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-08-09T17:42:10.000Z'));
+    let appStateListener: ((state: 'active' | 'background') => void) | null = null;
+    const remove = jest.fn();
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      appStateListener = listener as (state: 'active' | 'background') => void;
+      return { remove } as ReturnType<typeof AppState.addEventListener>;
+    });
+    (getDashboardSnapshot as jest.Mock).mockReturnValue(
+      createSnapshot({
+        activeWorkout: {
+          id: 'workout-1',
+          title: 'Upper Blue',
+          startedAt: '2026-08-09T17:30:00.000Z',
+          durationSeconds: 0,
+        },
+      }),
+    );
+
+    const screen = renderScreen(<HomeScreen />);
+    expect(screen.getByText('Upper Blue aberto há 12m 10s')).toBeTruthy();
+
+    act(() => {
+      jest.setSystemTime(new Date('2026-08-09T17:47:10.000Z'));
+      appStateListener?.('active');
+    });
+
+    expect(screen.getByText('Upper Blue aberto há 17m 10s')).toBeTruthy();
+    expect(remove).not.toHaveBeenCalled();
+
+    screen.unmount();
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 
   it('shows and auto-dismisses the routine save success notice', () => {

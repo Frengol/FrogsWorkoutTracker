@@ -42,15 +42,20 @@ jest.mock('@/src/modules/data-transfer/service', () => ({
   pickAndImportRoutineJson: jest.fn(async () => null),
 }));
 
+jest.mock('@/src/modules/feature-tours/use-contextual-feature-tour', () => ({
+  useContextualFeatureTour: jest.fn(),
+}));
+
 import { router } from 'expo-router';
 import { Keyboard, ScrollView } from 'react-native';
 
 import LibraryScreen from '@/app/(tabs)/library';
 import { exportRoutineJson, pickAndImportRoutineJson } from '@/src/modules/data-transfer/service';
 import { deleteCustomExercise, listExercises } from '@/src/modules/exercises/service';
+import { useContextualFeatureTour } from '@/src/modules/feature-tours/use-contextual-feature-tour';
 import { deleteRoutine, deleteRoutineFolder, duplicateRoutine, listRoutineFolders, listRoutines } from '@/src/modules/routines/service';
 import { clearLibrarySuccessNotice, setLibrarySuccessNotice } from '@/src/shared/config/library-success-notice';
-import { act, fireEvent, renderScreen, waitFor } from '@/tests/utils/render';
+import { act, fireEvent, renderScreen, waitFor, within } from '@/tests/utils/render';
 
 const makeExerciseList = (count: number) =>
   Array.from({ length: count }, (_, index) => {
@@ -165,6 +170,57 @@ describe('LibraryScreen', () => {
     expect(screen.getByTestId('btn-library-empty-new-routine')).toBeTruthy();
     expect(screen.queryByText('Sugestões prontas')).toBeNull();
     expect(screen.queryByText(/A base do app já vem com alguns treinos prontos/)).toBeNull();
+    expect(screen.queryByTestId('tour-target-library-first-routine-menu')).toBeNull();
+  });
+
+  it('uses separate exact tour targets for search, filters and routine sharing', () => {
+    const screen = renderScreen(<LibraryScreen />);
+
+    expect(within(screen.getByTestId('tour-target-library-search')).getByTestId('input-library-search')).toBeTruthy();
+    expect(within(screen.getByTestId('tour-target-library-filters')).getByTestId('btn-library-folder-all')).toBeTruthy();
+    expect(
+      within(screen.getByTestId('tour-target-library-first-routine-menu')).getByTestId(
+        'btn-library-routine-menu-routine-1',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('presents a canonical routines view for the tour and restores the prior filters', async () => {
+    const scrollToSpy = jest.spyOn(ScrollView.prototype, 'scrollTo').mockImplementation(() => undefined);
+    const screen = renderScreen(<LibraryScreen />);
+    const scrollView = screen.UNSAFE_getByType(ScrollView);
+
+    fireEvent.changeText(screen.getByTestId('input-library-search'), 'upper');
+    fireEvent.press(screen.getByTestId('btn-library-folder-push'));
+    act(() => {
+      scrollView.props.onScroll({ nativeEvent: { contentOffset: { y: 420 } } });
+    });
+
+    const definition = (useContextualFeatureTour as jest.Mock).mock.calls.at(-1)?.[0];
+    await act(async () => definition.onStart());
+
+    expect(screen.getByTestId('input-library-search')).toHaveProp('value', '');
+    expect(screen.getByTestId('btn-library-folder-all')).toHaveProp('accessibilityState', { selected: true });
+
+    await act(async () => definition.onExit('closed'));
+
+    expect(screen.getByTestId('input-library-search')).toHaveProp('value', 'upper');
+    expect(screen.getByTestId('btn-library-folder-push')).toHaveProp('accessibilityState', { selected: true });
+    expect(scrollToSpy).toHaveBeenLastCalledWith({ animated: false, y: 420 });
+    scrollToSpy.mockRestore();
+  });
+
+  it('temporarily leaves exercise mode for the library tour and restores it afterwards', async () => {
+    const screen = renderScreen(<LibraryScreen />);
+    fireEvent.press(screen.getByTestId('btn-library-mode-exercises'));
+    expect(screen.getByTestId('btn-library-mode-exercises')).toHaveProp('accessibilityState', { selected: true });
+
+    const definition = (useContextualFeatureTour as jest.Mock).mock.calls.at(-1)?.[0];
+    await act(async () => definition.onStart());
+    expect(screen.getByTestId('btn-library-mode-routines')).toHaveProp('accessibilityState', { selected: true });
+
+    await act(async () => definition.onExit('closed'));
+    expect(screen.getByTestId('btn-library-mode-exercises')).toHaveProp('accessibilityState', { selected: true });
   });
 
   it('shows and auto-dismisses a success notice from external routine imports', () => {

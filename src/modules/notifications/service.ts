@@ -3,6 +3,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import { getNotificationPreferences, writeAuditLog } from '@/src/shared/db/database';
+import { hasNotificationPermission } from '@/src/modules/notifications/access';
 import {
   recordDiagnosticError,
   recordDiagnosticEvent,
@@ -12,6 +13,7 @@ import {
 import { NotificationTarget, isNotificationTarget, resolveNotificationTarget } from '@/src/shared/navigation/routes';
 
 const CHANNEL_ID = 'frog-local';
+const REST_CHANNEL_ID = 'frog-rest-ended-v1';
 const REMINDER_KIND = 'workout_reminder';
 const REST_KIND = 'rest_timer';
 const PR_KIND = 'pr_local';
@@ -21,7 +23,9 @@ const REST_BODY = 'Volte para a próxima série no Frogs.';
 
 let responseListener: Notifications.EventSubscription | null = null;
 let initialized = false;
-let latestRestTimerEndedNotificationId: string | null = null;
+const REST_PRESENTED_RETENTION = 2;
+const REST_FALLBACK_IDENTIFIER = 'frog-rest-ended-fallback';
+let restNotificationMutationQueue: Promise<void> = Promise.resolve();
 
 const normalizeReminderDays = (value: unknown) => {
   if (!Array.isArray(value)) {
@@ -65,16 +69,6 @@ const getNotificationSnapshot = () => {
   };
 };
 
-const ensurePermissions = async () => {
-  const permissions = await Notifications.getPermissionsAsync();
-  if (permissions.granted) {
-    return true;
-  }
-
-  const requested = await Notifications.requestPermissionsAsync();
-  return requested.granted;
-};
-
 const ensureChannel = async () => {
   if (Platform.OS !== 'android') {
     return;
@@ -84,6 +78,20 @@ const ensureChannel = async () => {
     name: 'Frogs Local',
     importance: Notifications.AndroidImportance.HIGH,
     vibrationPattern: [0, 180, 120, 180],
+    lightColor: '#1C74F4',
+  });
+};
+
+const ensureRestChannel = async () => {
+  if (Platform.OS !== 'android') {
+    return;
+  }
+
+  await Notifications.setNotificationChannelAsync(REST_CHANNEL_ID, {
+    name: 'Fim do descanso',
+    importance: Notifications.AndroidImportance.HIGH,
+    sound: 'default',
+    vibrationPattern: [0, 240, 120, 240],
     lightColor: '#1C74F4',
   });
 };
@@ -101,6 +109,9 @@ const serializeNotificationTarget = (target: NotificationTarget) => JSON.stringi
 const createRestTimerContent = (target: NotificationTarget) => ({
   title: REST_TITLE,
   body: REST_BODY,
+  ...(Platform.OS === 'android'
+    ? { priority: Notifications.AndroidNotificationPriority.MAX }
+    : {}),
   data: {
     kind: REST_KIND,
     target: serializeNotificationTarget(target),
@@ -125,6 +136,140 @@ const parseNotificationTarget = (value: unknown) => {
 };
 
 const getScheduledRequests = async () => Notifications.getAllScheduledNotificationsAsync();
+
+type PresentedRestNotification = Awaited<ReturnType<typeof Notifications.getPresentedNotificationsAsync>>[number];
+
+const getPresentedNotifications = async () => Notifications.getPresentedNotificationsAsync();
+
+const getPresentedRestNotifications = (
+  notifications: Awaited<ReturnType<typeof Notifications.getPresentedNotificationsAsync>>,
+) =>
+  notifications
+    .filter((notification) => notification.request.content.data?.kind === REST_KIND)
+    .sort((left, right) => {
+      const dateDifference = Number(right.date ?? 0) - Number(left.date ?? 0);
+      if (dateDifference !== 0) {
+        return dateDifference;
+      }
+
+      return left.request.identifier.localeCompare(right.request.identifier);
+    });
+
+const enqueueRestNotificationMutation = <T>(operation: () => Promise<T>) => {
+  const next = restNotificationMutationQueue.then(operation, operation);
+  restNotificationMutationQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+};
+
+const dismissPresentedRestNotifications = async (
+  notifications: PresentedRestNotification[],
+  operation: string,
+) => {
+  const results = await Promise.allSettled(
+    notifications.map((notification) => Notifications.dismissNotificationAsync(notification.request.identifier)),
+  );
+  const dismissedCount = results.filter((result) => result.status === 'fulfilled').length;
+  const failedCount = results.length - dismissedCount;
+  if (failedCount > 0) {
+    recordDiagnosticEvent({
+      scope: 'service',
+      operation,
+      phase: 'state',
+      level: 'warn',
+      detail: { requestedCount: notifications.length, dismissedCount, failedCount },
+    });
+  }
+  return { dismissedCount, failedCount };
+};
+
+type RestRetentionResult = {
+  foundCount: number;
+  keptCount: number;
+  dismissedCount: number;
+  failedCount: number;
+  readFailed?: boolean;
+};
+
+const reconcilePresentedRestNotificationsInternal = async (
+  retainCount = REST_PRESENTED_RETENTION,
+): Promise<RestRetentionResult> => {
+  let presented: Awaited<ReturnType<typeof getPresentedNotifications>>;
+  try {
+    presented = await getPresentedNotifications();
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'notifications.reconcilePresentedRest',
+      code: 'presented_rest_read_failed',
+      error,
+    });
+    return { foundCount: 0, keptCount: 0, dismissedCount: 0, failedCount: 0, readFailed: true };
+  }
+
+  const rests = getPresentedRestNotifications(presented);
+  const excess = rests.slice(Math.max(0, retainCount));
+  const { dismissedCount, failedCount } = await dismissPresentedRestNotifications(
+    excess,
+    'notifications.reconcilePresentedRest',
+  );
+
+  return {
+    foundCount: rests.length,
+    keptCount: Math.min(rests.length, retainCount),
+    dismissedCount,
+    failedCount,
+  };
+};
+
+export const reconcilePresentedRestNotifications = (retainCount = REST_PRESENTED_RETENTION) =>
+  runDiagnosticAsyncOperation(
+    {
+      scope: 'service',
+      operation: 'notifications.reconcilePresentedRest',
+      errorCode: 'presented_rest_reconcile_failed',
+    },
+    () => enqueueRestNotificationMutation(() => reconcilePresentedRestNotificationsInternal(retainCount)),
+    (result) => result,
+  );
+
+const prepareRestNotificationPublication = async () => {
+  let rests: PresentedRestNotification[];
+  try {
+    const presented = await getPresentedNotifications();
+    rests = getPresentedRestNotifications(presented);
+  } catch (error) {
+    recordDiagnosticError({
+      scope: 'service',
+      operation: 'notifications.prepareRestPublication',
+      code: 'presented_rest_read_failed',
+      error,
+    });
+    return Platform.OS === 'android' ? REST_FALLBACK_IDENTIFIER : undefined;
+  }
+
+  const retained = rests.slice(0, REST_PRESENTED_RETENTION);
+  const excess = rests.slice(REST_PRESENTED_RETENTION);
+  if (excess.length > 0) {
+    await dismissPresentedRestNotifications(excess, 'notifications.prepareRestPublication');
+  }
+
+  if (Platform.OS === 'android') {
+    // Expo uses the request identifier as the Android notification tag. Reusing
+    // the oldest retained slot keeps the active panel bounded after delivery.
+    return retained.length >= REST_PRESENTED_RETENTION
+      ? retained[REST_PRESENTED_RETENTION - 1].request.identifier
+      : undefined;
+  }
+
+  // iOS does not expose the same replacement guarantee, so leave one slot for
+  // the new alert by dismissing the older currently presented rest alert.
+  const olderPresented = retained.slice(1);
+  await dismissPresentedRestNotifications(olderPresented, 'notifications.prepareRestPublication');
+  return undefined;
+};
 
 const cancelByKind = async (kind: string) => {
   try {
@@ -168,6 +313,7 @@ const initializeLocalNotificationsInternal = async () => {
   });
 
   await ensureChannel();
+  await ensureRestChannel();
   initialized = true;
 };
 
@@ -220,7 +366,7 @@ const syncWorkoutReminderNotificationsInternal = async () => {
     return 0;
   }
 
-  const hasPermission = await ensurePermissions();
+  const hasPermission = await hasNotificationPermission();
   if (!hasPermission) {
     return 0;
   }
@@ -292,56 +438,67 @@ export const syncWorkoutReminderNotifications = () =>
     (scheduledCount) => ({ scheduledCount }),
   );
 
-const scheduleRestTimerNotificationInternal = async (
-  seconds: number,
-  target: NotificationTarget = { routeKey: 'workoutStart' },
-) => {
+export type RestTimerNotificationInput = {
+  endsAtMs: number;
+  target?: NotificationTarget;
+};
+
+const scheduleRestTimerNotificationInternal = async ({ endsAtMs, target = { routeKey: 'workoutStart' } }: RestTimerNotificationInput) => {
   await initializeLocalNotifications();
+  await ensureRestChannel();
   const snapshot = getNotificationSnapshot();
   if (!snapshot?.restTimerNotificationEnabled) {
     return null;
   }
 
-  const hasPermission = await ensurePermissions();
+  const hasPermission = await hasNotificationPermission();
   if (!hasPermission) {
     return null;
   }
 
-  const identifier = await Notifications.scheduleNotificationAsync({
-    content: createRestTimerContent(target),
-    trigger: {
-      type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-      seconds: Math.max(1, seconds),
-      channelId: CHANNEL_ID,
-    },
-  });
+  if (!Number.isFinite(endsAtMs)) {
+    return null;
+  }
 
-  return identifier;
+  return enqueueRestNotificationMutation(async () => {
+    const reuseIdentifier = await prepareRestNotificationPublication();
+    const trigger =
+      endsAtMs <= Date.now()
+        ? Platform.OS === 'android'
+          ? { channelId: REST_CHANNEL_ID }
+          : null
+        : {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: endsAtMs,
+            channelId: REST_CHANNEL_ID,
+          };
+
+    return Notifications.scheduleNotificationAsync({
+      ...(reuseIdentifier ? { identifier: reuseIdentifier } : {}),
+      content: createRestTimerContent(target),
+      trigger,
+    });
+  });
 };
 
-export const scheduleRestTimerNotification = (
-  seconds: number,
-  target: NotificationTarget = { routeKey: 'workoutStart' },
-) =>
+export const scheduleRestTimerNotification = (input: RestTimerNotificationInput) =>
   runDiagnosticAsyncOperation(
     {
       scope: 'service',
       operation: 'notifications.scheduleRest',
       errorCode: 'schedule_rest_notification_failed',
     },
-    () => scheduleRestTimerNotificationInternal(seconds, target),
+    () => scheduleRestTimerNotificationInternal(input),
     (identifier) => ({ scheduled: identifier !== null }),
   );
 
 const dismissLatestRestTimerEndedNotificationInternal = async () => {
-  const identifier = latestRestTimerEndedNotificationId;
-  if (!identifier) {
-    return;
-  }
-
-  latestRestTimerEndedNotificationId = null;
   try {
-    await Notifications.dismissNotificationAsync(identifier);
+    const presented = await getPresentedNotifications();
+    const latest = getPresentedRestNotifications(presented)[0];
+    if (latest) {
+      await Notifications.dismissNotificationAsync(latest.request.identifier);
+    }
   } catch (error) {
     recordDiagnosticError({
       scope: 'service',
@@ -360,7 +517,7 @@ export const dismissLatestRestTimerEndedNotification = () =>
       operation: 'notifications.dismissDeliveredRest',
       errorCode: 'dismiss_delivered_rest_failed',
     },
-    dismissLatestRestTimerEndedNotificationInternal,
+    () => enqueueRestNotificationMutation(dismissLatestRestTimerEndedNotificationInternal),
     () => ({ completed: true }),
   );
 
@@ -373,20 +530,19 @@ const sendRestTimerEndedNotificationInternal = async (
     return null;
   }
 
-  const hasPermission = await ensurePermissions();
+  const hasPermission = await hasNotificationPermission();
   if (!hasPermission) {
     return null;
   }
 
-  await dismissLatestRestTimerEndedNotification();
-
-  const identifier = await Notifications.scheduleNotificationAsync({
-    content: createRestTimerContent(target),
-    trigger: null,
+  return enqueueRestNotificationMutation(async () => {
+    const reuseIdentifier = await prepareRestNotificationPublication();
+    return Notifications.scheduleNotificationAsync({
+      ...(reuseIdentifier ? { identifier: reuseIdentifier } : {}),
+      content: createRestTimerContent(target),
+      trigger: Platform.OS === 'android' ? { channelId: REST_CHANNEL_ID } : null,
+    });
   });
-
-  latestRestTimerEndedNotificationId = identifier;
-  return identifier;
 };
 
 export const sendRestTimerEndedNotification = (
@@ -431,7 +587,7 @@ const sendPrNotificationInternal = async (
     return null;
   }
 
-  const hasPermission = await ensurePermissions();
+  const hasPermission = await hasNotificationPermission();
   if (!hasPermission) {
     return null;
   }

@@ -49,7 +49,8 @@ const measurementRow = {
   chest_cm: 101,
   waist_cm: 81,
   hips_cm: 96,
-  arm_cm: 39,
+  left_biceps_cm: 38.5,
+  right_biceps_cm: 39,
   thigh_cm: 60,
   note: 'Medida completa',
 };
@@ -67,6 +68,8 @@ describe('measurements service', () => {
         id: 'measurement-1',
         weightKg: 82.5,
         chestCm: 101,
+        leftBicepsCm: 38.5,
+        rightBicepsCm: 39,
         note: 'Medida completa',
       }),
     ]);
@@ -119,7 +122,8 @@ describe('measurements service', () => {
       chestCm: 101,
       waistCm: 81,
       hipsCm: 96,
-      armCm: 39,
+      leftBicepsCm: 38.5,
+      rightBicepsCm: 39,
       thighCm: 60,
       note: '  Medida completa  ',
     });
@@ -131,7 +135,8 @@ describe('measurements service', () => {
         chestCm: null,
         waistCm: null,
         hipsCm: null,
-        armCm: null,
+        leftBicepsCm: null,
+        rightBicepsCm: null,
         thighCm: null,
         note: '   ',
       },
@@ -160,6 +165,7 @@ describe('measurements service', () => {
       101,
       81,
       96,
+      38.5,
       39,
       60,
       'Medida completa',
@@ -174,10 +180,25 @@ describe('measurements service', () => {
       null,
       null,
       null,
+      null,
       expect.any(String),
       'measurement-1',
     );
     expect(database.runSync).toHaveBeenCalledWith('DELETE FROM body_measurements WHERE id = ?', 'measurement-1');
+    const measurementInsertCalls = (database.runSync as jest.Mock).mock.calls.filter(([sql]) =>
+      String(sql).includes('INSERT INTO body_measurements'),
+    );
+    expect(measurementInsertCalls[1].slice(12)).toEqual([
+      expect.any(String),
+      81.8,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
     expect(writeAuditLog).toHaveBeenCalledWith('body_measurement', 'measurement-1', 'deleted', {});
     expect(runDiagnosticOperation).toHaveBeenCalledWith(
       expect.objectContaining({

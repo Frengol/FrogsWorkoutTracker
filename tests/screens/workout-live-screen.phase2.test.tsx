@@ -281,6 +281,56 @@ describe('LiveWorkoutScreen phase 2', () => {
     expect(screen.getByTestId('item-workout-live-picker-exercise-25')).toBeTruthy();
   });
 
+  it('filters the live workout picker by primary muscle and clears only that filter', () => {
+    const exercises = [
+      {
+        id: 'exercise-chest',
+        name: 'Supino inclinado',
+        muscleGroup: 'chest',
+        equipment: 'barbell',
+      },
+      {
+        id: 'exercise-back',
+        name: 'Remada articulada',
+        muscleGroup: 'back',
+        equipment: 'machine',
+      },
+    ];
+    (listExercises as jest.Mock).mockImplementation(
+      ({ muscleGroup = 'all', limit }: { muscleGroup?: string; limit?: number }) => {
+        const filtered = muscleGroup === 'all'
+          ? exercises
+          : exercises.filter((exercise) => exercise.muscleGroup === muscleGroup);
+        return typeof limit === 'number' ? filtered.slice(0, limit) : filtered;
+      },
+    );
+
+    const screen = renderScreen(<LiveWorkoutScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-workout-live-open-picker'));
+    fireEvent.press(screen.getByTestId('btn-workout-live-picker-filter'));
+    fireEvent.press(screen.getByTestId('item-workout-live-picker-muscle-back'));
+
+    expect(listExercises).toHaveBeenLastCalledWith(expect.objectContaining({ muscleGroup: 'back' }));
+    expect(screen.getByTestId('item-workout-live-picker-exercise-back')).toBeTruthy();
+    expect(screen.queryByTestId('item-workout-live-picker-exercise-chest')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('btn-workout-live-picker-clear-filter'));
+
+    expect(listExercises).toHaveBeenLastCalledWith(expect.objectContaining({ muscleGroup: 'all' }));
+    expect(screen.getByTestId('item-workout-live-picker-exercise-chest')).toBeTruthy();
+  });
+
+  it('excludes the current exercise before paging replacement results', () => {
+    const screen = renderScreen(<LiveWorkoutScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-workout-live-change-exercise-we-1'));
+
+    expect(listExercises).toHaveBeenLastCalledWith(
+      expect.objectContaining({ excludedExerciseIds: ['exercise-1'] }),
+    );
+  });
+
   it('moves the picker above the keyboard and keeps result taps working', () => {
     const screen = renderScreen(<LiveWorkoutScreen />);
 
@@ -354,10 +404,16 @@ describe('LiveWorkoutScreen phase 2', () => {
     await waitFor(() => {
       expect(completeSetEntry).toHaveBeenCalledWith('set-2');
       expect(sendPrNotification).toHaveBeenCalledWith('Supino reto: novo PR de peso', { routeKey: 'progress' });
-      expect(scheduleRestTimerNotification).toHaveBeenCalledWith(45, {
-        routeKey: 'workoutLive',
-        params: { workoutId: 'workout-1' },
+      expect(scheduleRestTimerNotification).toHaveBeenCalledWith({
+        endsAtMs: expect.any(Number),
+        target: {
+          routeKey: 'workoutLive',
+          params: { workoutId: 'workout-1' },
+        },
       });
+      expect((scheduleRestTimerNotification as jest.Mock).mock.calls[0][0].endsAtMs).toBe(
+        useWorkoutUiStore.getState().restEndsAt,
+      );
       expect(screen.getByText('Descanso')).toBeTruthy();
       expect(screen.getByText('45s')).toBeTruthy();
     });
@@ -1190,13 +1246,19 @@ describe('LiveWorkoutScreen phase 2', () => {
 
     await waitFor(() => {
       expect(cancelScheduledNotification).toHaveBeenCalled();
-      expect(scheduleRestTimerNotification).toHaveBeenCalledWith(30, {
-        routeKey: 'workoutLive',
-        params: { workoutId: 'workout-1' },
+      expect(scheduleRestTimerNotification).toHaveBeenCalledWith({
+        endsAtMs: expect.any(Number),
+        target: {
+          routeKey: 'workoutLive',
+          params: { workoutId: 'workout-1' },
+        },
       });
-      expect(scheduleRestTimerNotification).toHaveBeenCalledWith(45, {
-        routeKey: 'workoutLive',
-        params: { workoutId: 'workout-1' },
+      expect(scheduleRestTimerNotification).toHaveBeenCalledWith({
+        endsAtMs: expect.any(Number),
+        target: {
+          routeKey: 'workoutLive',
+          params: { workoutId: 'workout-1' },
+        },
       });
     });
   });

@@ -375,8 +375,8 @@ export default function DataScreen() {
           testID="btn-data-restore-backup"
         />
         <Text style={styles.helpText}>
-          Você pode importar treinos por CSV do Frogs ou do Hevy, importar rotinas por JSON do Frogs e restaurar
-          o arquivo `frog-backup-v1.json` com os dados essenciais do app.
+          Você pode importar treinos CSV do Frogs ou do Hevy, rotinas JSON do Frogs e cópias de segurança JSON
+          geradas pelo Frogs. A importação identifica o conteúdo mesmo que o arquivo tenha sido renomeado.
         </Text>
       </Card>
 

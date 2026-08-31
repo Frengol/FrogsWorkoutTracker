@@ -16,6 +16,7 @@
     "android": {
       "versionCode": 9,
       "package": "com.frogworkouttracker.app",
+      "permissions": ["android.permission.SCHEDULE_EXACT_ALARM"],
       "adaptiveIcon": {
         "backgroundColor": "#0F1C2C",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -76,7 +77,8 @@
           "cameraPermission": "O Frogs precisa acessar sua camera para registrar fotos do treino."
         }
       ],
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      "./plugins/with-android-adaptive-orientation.js"
     ],
     "experiments": {
       "typedRoutes": true,

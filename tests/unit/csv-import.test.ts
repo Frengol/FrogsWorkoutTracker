@@ -82,6 +82,21 @@ describe('csv helpers and adapters', () => {
         'chest_cm',
         'waist_cm',
         'hips_cm',
+        'left_biceps_cm',
+        'right_biceps_cm',
+        'thigh_cm',
+        'note',
+      ]),
+    ).toBe('frog_measurements');
+
+    expect(
+      detectCsvImportKind([
+        'measurement_id',
+        'recorded_at',
+        'weight_kg',
+        'chest_cm',
+        'waist_cm',
+        'hips_cm',
         'arm_cm',
         'thigh_cm',
         'related_workout_id',

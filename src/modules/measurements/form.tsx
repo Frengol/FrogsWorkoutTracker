@@ -15,7 +15,8 @@ export type MeasurementFormValues = {
   chestCm: string;
   waistCm: string;
   hipsCm: string;
-  armCm: string;
+  leftBicepsCm: string;
+  rightBicepsCm: string;
   thighCm: string;
   note: string;
 };
@@ -26,7 +27,8 @@ export const createEmptyMeasurementFormValues = (): MeasurementFormValues => ({
   chestCm: '',
   waistCm: '',
   hipsCm: '',
-  armCm: '',
+  leftBicepsCm: '',
+  rightBicepsCm: '',
   thighCm: '',
   note: '',
 });
@@ -34,7 +36,15 @@ export const createEmptyMeasurementFormValues = (): MeasurementFormValues => ({
 export const createMeasurementFormValuesFromMeasurement = (
   measurement: Pick<
     BodyMeasurement,
-    'recordedAt' | 'weightKg' | 'chestCm' | 'waistCm' | 'hipsCm' | 'armCm' | 'thighCm' | 'note'
+    | 'recordedAt'
+    | 'weightKg'
+    | 'chestCm'
+    | 'waistCm'
+    | 'hipsCm'
+    | 'leftBicepsCm'
+    | 'rightBicepsCm'
+    | 'thighCm'
+    | 'note'
   >,
 ): MeasurementFormValues => ({
   recordedDate: formatMeasurementDateValueFromIso(measurement.recordedAt),
@@ -42,7 +52,8 @@ export const createMeasurementFormValuesFromMeasurement = (
   chestCm: measurement.chestCm != null ? String(measurement.chestCm) : '',
   waistCm: measurement.waistCm != null ? String(measurement.waistCm) : '',
   hipsCm: measurement.hipsCm != null ? String(measurement.hipsCm) : '',
-  armCm: measurement.armCm != null ? String(measurement.armCm) : '',
+  leftBicepsCm: measurement.leftBicepsCm != null ? String(measurement.leftBicepsCm) : '',
+  rightBicepsCm: measurement.rightBicepsCm != null ? String(measurement.rightBicepsCm) : '',
   thighCm: measurement.thighCm != null ? String(measurement.thighCm) : '',
   note: measurement.note ?? '',
 });
@@ -62,7 +73,8 @@ export const buildMeasurementSaveInput = (values: MeasurementFormValues) => ({
   chestCm: parseMetricInput(values.chestCm),
   waistCm: parseMetricInput(values.waistCm),
   hipsCm: parseMetricInput(values.hipsCm),
-  armCm: parseMetricInput(values.armCm),
+  leftBicepsCm: parseMetricInput(values.leftBicepsCm),
+  rightBicepsCm: parseMetricInput(values.rightBicepsCm),
   thighCm: parseMetricInput(values.thighCm),
   note: values.note.trim() || null,
 });
@@ -151,11 +163,19 @@ export const MeasurementFormCard = ({
         style={styles.formField}
       />
       <Field
-        label="Braço (cm)"
-        testID="input-progress-measurement-arm"
+        label="Bíceps Esq. (cm)"
+        testID="input-progress-measurement-left-biceps"
         keyboardType="decimal-pad"
-        value={values.armCm}
-        onChangeText={(value) => onChange('armCm', value)}
+        value={values.leftBicepsCm}
+        onChangeText={(value) => onChange('leftBicepsCm', value)}
+        style={styles.formField}
+      />
+      <Field
+        label="Bíceps Dir. (cm)"
+        testID="input-progress-measurement-right-biceps"
+        keyboardType="decimal-pad"
+        value={values.rightBicepsCm}
+        onChangeText={(value) => onChange('rightBicepsCm', value)}
         style={styles.formField}
       />
       <Field

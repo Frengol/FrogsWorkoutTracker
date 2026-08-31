@@ -16,6 +16,7 @@ type WorkoutUiStore = {
     notificationId?: string | null,
     sourceSetId?: string | null,
     workoutId?: string | null,
+    endsAtMs?: number,
   ) => void;
   adjustRest: (deltaSeconds: number) => void;
   setRestNotificationId: (notificationId: string | null) => void;
@@ -40,10 +41,10 @@ export const useWorkoutUiStore = create<WorkoutUiStore>((set, get) => ({
   restFinishedAt: null,
   restRecoveryNotificationInstanceKey: null,
   latestPrMessage: null,
-  startRest: (seconds, notificationId = null, sourceSetId = null, workoutId = null) =>
+  startRest: (seconds, notificationId = null, sourceSetId = null, workoutId = null, endsAtMs) =>
     set({
       restSeconds: seconds,
-      restEndsAt: Date.now() + seconds * 1000,
+      restEndsAt: endsAtMs ?? Date.now() + seconds * 1000,
       restNotificationId: notificationId,
       restSourceSetId: sourceSetId,
       restWorkoutId: workoutId,

@@ -14,7 +14,8 @@ const bodyMeasurementSchema = z.object({
   chestCm: optionalMetric,
   waistCm: optionalMetric,
   hipsCm: optionalMetric,
-  armCm: optionalMetric,
+  leftBicepsCm: optionalMetric,
+  rightBicepsCm: optionalMetric,
   thighCm: optionalMetric,
   note: z.string().max(500).nullable().optional(),
 });
@@ -36,7 +37,8 @@ const mapMeasurementRow = (row: Record<string, unknown>): BodyMeasurement => ({
   chestCm: row.chest_cm == null ? null : Number(row.chest_cm),
   waistCm: row.waist_cm == null ? null : Number(row.waist_cm),
   hipsCm: row.hips_cm == null ? null : Number(row.hips_cm),
-  armCm: row.arm_cm == null ? null : Number(row.arm_cm),
+  leftBicepsCm: row.left_biceps_cm == null ? null : Number(row.left_biceps_cm),
+  rightBicepsCm: row.right_biceps_cm == null ? null : Number(row.right_biceps_cm),
   thighCm: row.thigh_cm == null ? null : Number(row.thigh_cm),
   note: row.note == null ? null : String(row.note),
 });
@@ -98,7 +100,8 @@ const listBodyMeasurementsWithContextInternal = (period: AnalyticsPeriod = 'all'
     chest_cm: number | null;
     waist_cm: number | null;
     hips_cm: number | null;
-    arm_cm: number | null;
+    left_biceps_cm: number | null;
+    right_biceps_cm: number | null;
     thigh_cm: number | null;
     note: string | null;
   }>(
@@ -170,7 +173,7 @@ const saveBodyMeasurementInternal = (
     database.runSync(
       `
         UPDATE body_measurements
-        SET recorded_at = ?, weight_kg = ?, chest_cm = ?, waist_cm = ?, hips_cm = ?, arm_cm = ?, thigh_cm = ?, note = ?, updated_at = ?
+        SET recorded_at = ?, weight_kg = ?, chest_cm = ?, waist_cm = ?, hips_cm = ?, left_biceps_cm = ?, right_biceps_cm = ?, thigh_cm = ?, note = ?, updated_at = ?
         WHERE id = ?
       `,
       parsed.recordedAt,
@@ -178,7 +181,8 @@ const saveBodyMeasurementInternal = (
       parsed.chestCm ?? null,
       parsed.waistCm ?? null,
       parsed.hipsCm ?? null,
-      parsed.armCm ?? null,
+      parsed.leftBicepsCm ?? null,
+      parsed.rightBicepsCm ?? null,
       parsed.thighCm ?? null,
       parsed.note?.trim() || null,
       nowIso(),
@@ -194,8 +198,8 @@ const saveBodyMeasurementInternal = (
     `
       INSERT INTO body_measurements (
         id, created_at, updated_at, deleted_at, version, schema_version, remote_id, sync_state, last_exported_at, origin_device_id,
-        user_id, recorded_at, weight_kg, chest_cm, waist_cm, hips_cm, arm_cm, thigh_cm, note
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        user_id, recorded_at, weight_kg, chest_cm, waist_cm, hips_cm, left_biceps_cm, right_biceps_cm, thigh_cm, note
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
     base.id,
     base.createdAt,
@@ -213,7 +217,8 @@ const saveBodyMeasurementInternal = (
     parsed.chestCm ?? null,
     parsed.waistCm ?? null,
     parsed.hipsCm ?? null,
-    parsed.armCm ?? null,
+    parsed.leftBicepsCm ?? null,
+    parsed.rightBicepsCm ?? null,
     parsed.thighCm ?? null,
     parsed.note?.trim() || null,
   );

@@ -1,6 +1,8 @@
 package com.frogworkouttracker.app
 
+import android.content.ComponentCallbacks
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -14,7 +16,9 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.WindowMetrics
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Locale
@@ -25,7 +29,7 @@ class RestOverlayManager(
   private val context: Context,
   private val onDismissed: () -> Unit,
   private val onPressed: (String?, String?) -> Unit,
-) {
+) : ComponentCallbacks {
   companion object {
     private const val TAG = "RestOverlayManager"
     private const val SURFACE_COLOR = "#101826"
@@ -74,6 +78,12 @@ class RestOverlayManager(
   private var currentY = dp(180)
   private var updateRunnable: Runnable? = null
   private var overlayAttached = false
+  private var componentCallbacksRegistered = false
+
+  init {
+    context.registerComponentCallbacks(this)
+    componentCallbacksRegistered = true
+  }
 
   fun canDrawOverlays(): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
@@ -146,7 +156,20 @@ class RestOverlayManager(
       hideInternal()
       resetOverlayViewState()
     }
+    if (componentCallbacksRegistered) {
+      context.unregisterComponentCallbacks(this)
+      componentCallbacksRegistered = false
+    }
   }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    runOnMainThread {
+      clampOverlayToVisibleBounds()
+    }
+  }
+
+  @Deprecated("Deprecated in Android")
+  override fun onLowMemory() = Unit
 
   private fun ensureOverlayView(): LinearLayout {
     overlayView?.let { return it }
@@ -288,11 +311,7 @@ class RestOverlayManager(
             currentX = max(0, initialWindowX + deltaX.toInt())
             currentY = max(0, initialWindowY + deltaY.toInt())
             hasMoved = true
-            val params = ensureLayoutParams().apply {
-              x = currentX
-              y = currentY
-            }
-            safelyUpdateViewLayout(overlay, params)
+            clampOverlayToVisibleBounds()
             return true
           }
 
@@ -379,6 +398,7 @@ class RestOverlayManager(
     }
 
     safelyUpdateViewLayout(view, params)
+    clampOverlayToVisibleBounds()
   }
 
   private fun hideInternal() {
@@ -395,6 +415,7 @@ class RestOverlayManager(
     try {
       windowManager.addView(view, params)
       overlayAttached = true
+      view.post { clampOverlayToVisibleBounds() }
     } catch (error: WindowManager.BadTokenException) {
       overlayAttached = false
       stopTicker()
@@ -448,6 +469,53 @@ class RestOverlayManager(
     } catch (error: RuntimeException) {
       Log.w(TAG, "Unexpected error while removing overlay view", error)
     }
+  }
+
+  private fun clampOverlayToVisibleBounds() {
+    val view = overlayView ?: return
+    if (!isOverlayAttached()) {
+      return
+    }
+    if (view.width <= 0 || view.height <= 0) {
+      view.post { clampOverlayToVisibleBounds() }
+      return
+    }
+
+    val position = clampRestOverlayPosition(
+      requestedX = currentX,
+      requestedY = currentY,
+      overlayWidth = view.width,
+      overlayHeight = view.height,
+      bounds = getVisibleOverlayBounds(),
+    )
+    currentX = position.x
+    currentY = position.y
+    safelyUpdateViewLayout(
+      view,
+      ensureLayoutParams().apply {
+        x = currentX
+        y = currentY
+      },
+    )
+  }
+
+  private fun getVisibleOverlayBounds(): RestOverlayBounds {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+      val metrics = context.resources.displayMetrics
+      return RestOverlayBounds(left = 0, top = 0, right = metrics.widthPixels, bottom = metrics.heightPixels)
+    }
+
+    val windowMetrics: WindowMetrics = windowManager.currentWindowMetrics
+    val systemBars = windowMetrics.windowInsets.getInsetsIgnoringVisibility(
+      WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+    )
+    val windowBounds = windowMetrics.bounds
+    return RestOverlayBounds(
+      left = windowBounds.left + systemBars.left,
+      top = windowBounds.top + systemBars.top,
+      right = max(windowBounds.left + systemBars.left, windowBounds.right - systemBars.right),
+      bottom = max(windowBounds.top + systemBars.top, windowBounds.bottom - systemBars.bottom),
+    )
   }
 
   private fun isOverlayAttached(): Boolean {

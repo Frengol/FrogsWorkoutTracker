@@ -44,6 +44,7 @@ type AppDialogState = AppDialogBaseOptions & {
 };
 
 type AppDialogContextValue = {
+  isOpen: boolean;
   alert: (options: AppDialogAlertOptions) => Promise<void>;
   confirm: (options: AppDialogConfirmOptions) => Promise<boolean>;
   choose: (options: AppDialogChooseOptions) => Promise<string | null>;
@@ -52,6 +53,7 @@ type AppDialogContextValue = {
 const AppDialogContext = createContext<AppDialogContextValue | null>(null);
 
 const noopDialog: AppDialogContextValue = {
+  isOpen: false,
   alert: () => Promise.resolve(),
   confirm: () => Promise.resolve(false),
   choose: () => Promise.resolve(null),
@@ -129,6 +131,7 @@ export const AppDialogProvider = ({ children }: PropsWithChildren) => {
   );
 
   const value: AppDialogContextValue = {
+    isOpen: dialog != null,
     alert,
     confirm,
     choose,

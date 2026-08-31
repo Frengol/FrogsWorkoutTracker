@@ -37,7 +37,7 @@ import { useAppBootstrap } from '@/src/shared/config/app-bootstrap';
 import { clearProfileSuccessNotice, setProfileSuccessNotice } from '@/src/shared/config/profile-success-notice';
 import { VOLUNTARY_CONTRIBUTION_URL } from '@/src/shared/config/voluntary-contribution';
 import { routes } from '@/src/shared/navigation/routes';
-import { act, fireEvent, renderScreen, waitFor } from '@/tests/utils/render';
+import { act, fireEvent, renderScreen, waitFor, within } from '@/tests/utils/render';
 
 const mockRefreshBootstrap = jest.fn();
 
@@ -150,6 +150,27 @@ describe('ProfileScreen', () => {
     expect(screen.getAllByText('Supino reto').length).toBeGreaterThan(0);
     expect(router.push).toHaveBeenNthCalledWith(1, routes.settings());
     expect(router.push).toHaveBeenNthCalledWith(2, routes.settingsData());
+  });
+
+  it('uses real history targets and does not register empty-state substitutes', () => {
+    const screen = renderScreen(<ProfileScreen />);
+    expect(
+      within(screen.getByTestId('tour-target-profile-first-history')).getByTestId(
+        'card-profile-history-workout-1',
+      ),
+    ).toBeTruthy();
+    expect(
+      within(screen.getByTestId('tour-target-profile-first-history-menu')).getByTestId(
+        'btn-profile-history-menu-workout-1',
+      ),
+    ).toBeTruthy();
+    screen.unmount();
+
+    (listCompletedWorkoutsHistory as jest.Mock).mockReturnValue([]);
+    const emptyScreen = renderScreen(<ProfileScreen />);
+    expect(emptyScreen.getByTestId('empty-profile-history')).toBeTruthy();
+    expect(emptyScreen.queryByTestId('tour-target-profile-first-history')).toBeNull();
+    expect(emptyScreen.queryByTestId('tour-target-profile-first-history-menu')).toBeNull();
   });
 
   it('shows a voluntary contribution section and opens the external Mercado Pago link', async () => {

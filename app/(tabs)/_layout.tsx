@@ -1,9 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs, router } from 'expo-router';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, radii, shadows, spacing, typography } from '@/src/shared/design/tokens';
+import { FeatureTourTarget } from '@/src/shared/design/feature-tour';
+import { getResponsiveContentGutter } from '@/src/shared/design/responsive-layout';
 import { routes } from '@/src/shared/navigation/routes';
 
 const TabBarIcon = ({ name, color }: { name: keyof typeof Ionicons.glyphMap; color: string }) => (
@@ -12,9 +14,11 @@ const TabBarIcon = ({ name, color }: { name: keyof typeof Ionicons.glyphMap; col
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+  const { width: viewportWidth } = useWindowDimensions();
   const tabBarPaddingBottom = Math.max(insets.bottom, spacing.md);
   const tabBarHeight = 72 + tabBarPaddingBottom;
   const fabBottom = tabBarHeight + spacing.md;
+  const fabRight = getResponsiveContentGutter(viewportWidth, spacing.lg);
 
   return (
     <View style={{ flex: 1 }}>
@@ -57,12 +61,14 @@ export default function TabsLayout() {
         />
       </Tabs>
 
-      <Pressable
-        style={[styles.fab, { bottom: fabBottom }]}
-        onPress={() => router.push(routes.workout.start())}
-        testID="btn-tabs-fab-start-workout">
-        <Ionicons name="barbell-outline" size={24} color="#FFFFFF" />
-      </Pressable>
+      <FeatureTourTarget id="tour-tabs-workout-fab" style={[styles.fabTarget, { bottom: fabBottom, right: fabRight }]}>
+        <Pressable
+          style={styles.fab}
+          onPress={() => router.push(routes.workout.start())}
+          testID="btn-tabs-fab-start-workout">
+          <Ionicons name="barbell-outline" size={24} color="#FFFFFF" />
+        </Pressable>
+      </FeatureTourTarget>
     </View>
   );
 }
@@ -86,9 +92,8 @@ const styles = StyleSheet.create({
   tabItem: {
     paddingBottom: 2,
   },
-  fab: {
+  fabTarget: {
     position: 'absolute',
-    right: spacing.lg,
     width: 58,
     height: 58,
     borderRadius: radii.lg,
@@ -98,5 +103,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     ...shadows.card,
+  },
+  fab: {
+    width: '100%',
+    height: '100%',
+    borderRadius: radii.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

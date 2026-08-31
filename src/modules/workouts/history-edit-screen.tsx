@@ -3,9 +3,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -18,7 +16,8 @@ import type { FlatList as GestureFlatList } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { consumePendingExerciseSelection } from '@/src/modules/exercises/creation-context';
-import { getExerciseById, listExercises } from '@/src/modules/exercises/service';
+import { ExercisePickerModal } from '@/src/modules/exercises/exercise-picker-modal';
+import { getExerciseById } from '@/src/modules/exercises/service';
 import { getIdentitySnapshot } from '@/src/modules/identity/service';
 import {
   formatKilometersInputFromMeters,
@@ -48,6 +47,7 @@ import {
   saveCompletedWorkoutHistoryEdit,
 } from '@/src/modules/workouts/service';
 import { SeriesNumberInput } from '@/src/modules/workouts/series-number-input';
+import { PreviousValuesButton } from '@/src/modules/workouts/previous-values-button';
 import {
   Exercise,
   SetType,
@@ -72,7 +72,6 @@ import { setProfileSuccessNotice } from '@/src/shared/config/profile-success-not
 import { routes } from '@/src/shared/navigation/routes';
 import { nowIso } from '@/src/shared/utils/date';
 import {
-  getKeyboardAwareBottomSheetStyles,
   KEYBOARD_SUGGESTION_GUARD_HEIGHT,
   useKeyboardHeight,
   useMeasuredListFocus,
@@ -308,7 +307,6 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
   });
   const [initialSignature, setInitialSignature] = useState(() => JSON.stringify(draft));
   const [exercisePickerMode, setExercisePickerMode] = useState<ExercisePickerMode>(null);
-  const [exerciseSearch, setExerciseSearch] = useState('');
   const keyboardHeight = useKeyboardHeight(true);
   const exerciseListRef = useRef<GestureFlatList<ExerciseDraftRow> | null>(null);
   const [isEditingSessionMeta, setIsEditingSessionMeta] = useState(false);
@@ -326,7 +324,6 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
   const defaultRestSeconds = getIdentitySnapshot().preferences?.defaultRestSeconds ?? 90;
   const keyboardListGuard = keyboardHeight > 0 ? keyboardHeight + KEYBOARD_SUGGESTION_GUARD_HEIGHT : 0;
   const exerciseListBottomPadding = 120 + insets.bottom + keyboardListGuard;
-  const modalCardBottomPadding = spacing.xxl + insets.bottom;
   const measuredListFocus = useMeasuredListFocus({
     listRef: exerciseListRef,
     viewportHeight,
@@ -334,12 +331,6 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
     safeAreaBottom: insets.bottom,
   });
   const { handleListScrollOffset } = measuredListFocus;
-  const exercisePickerKeyboardStyles = getKeyboardAwareBottomSheetStyles({
-    keyboardHeight,
-    viewportHeight,
-    safeAreaBottom: insets.bottom,
-  });
-
   const hasChanges = useMemo(() => JSON.stringify(draft) !== initialSignature, [draft, initialSignature]);
   const isAllCardioWorkout = useMemo(() => (draft ? isAllCardioWorkoutDraft(draft) : false), [draft]);
 
@@ -365,14 +356,13 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
     });
   }, [draft]);
 
-  const pickerResults = useMemo(() => {
-    const currentExerciseId = exercisePickerMode?.kind === 'replace' ? exercisePickerMode.currentExerciseId : null;
-    return listExercises({ search: exerciseSearch, limit: 20 }).filter((exercise) => exercise.id !== currentExerciseId);
-  }, [exercisePickerMode, exerciseSearch]);
+  const pickerExcludedExerciseIds = useMemo(
+    () => (exercisePickerMode?.kind === 'replace' ? [exercisePickerMode.currentExerciseId] : []),
+    [exercisePickerMode],
+  );
 
   const closeExercisePicker = () => {
     setExercisePickerMode(null);
-    setExerciseSearch('');
   };
 
   const resetSessionMetaInputs = (nextDraft: WorkoutDraft | null = draft) => {
@@ -1056,10 +1046,10 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                               <Text style={styles.seriesCellText}>{set.seriesLabel}</Text>
                             </Pressable>
 
-                            <Pressable
-                              accessibilityRole={set.previousMatch ? 'button' : undefined}
-                              accessibilityLabel={`Aplicar anterior na série ${set.seriesLabel}`}
+                            <PreviousValuesButton
+                              active={set.id === activeSetId}
                               disabled={!set.previousMatch}
+                              label={set.previousMatchLabel}
                               onPress={() =>
                                 updateSet(item.workoutExercise.id, set.id, (currentSet) => ({
                                   ...currentSet,
@@ -1072,12 +1062,9 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
                                   rpe: currentSet.previousMatch?.rpe ?? null,
                                 }))
                               }
-                              style={[styles.previousCell, set.id === activeSetId ? styles.previousCellActive : null]}
-                              testID={`btn-workout-history-edit-previous-${set.id}`}>
-                              <Text style={[styles.previousCellText, !set.previousMatch ? styles.previousCellTextMuted : null]}>
-                                {set.previousMatchLabel}
-                              </Text>
-                            </Pressable>
+                              seriesLabel={set.seriesLabel}
+                              testID={`btn-workout-history-edit-previous-${set.id}`}
+                            />
 
                             <SeriesNumberInput
                               key={`weight-${set.id}-${set.weightKg ?? 'empty'}`}
@@ -1200,68 +1187,25 @@ export function HistoryEditWorkoutScreen({ workoutId }: { workoutId: string }) {
         />
       </MeasuredFocusProvider>
 
-      <Modal animationType="slide" onRequestClose={closeExercisePicker} transparent visible={exercisePickerMode != null}>
-        <Pressable
-          style={[styles.modalBackdrop, exercisePickerKeyboardStyles.backdropStyle]}
-          onPress={closeExercisePicker}
-          testID="modal-workout-history-edit-picker-backdrop">
-          <Pressable
-            style={[styles.modalCard, exercisePickerKeyboardStyles.cardStyle, { paddingBottom: modalCardBottomPadding }]}
-            onPress={() => undefined}
-            testID="modal-workout-history-edit-picker">
-            <Text style={styles.modalTitle}>
-              {exercisePickerMode?.kind === 'replace' ? 'Trocar exercício' : 'Adicionar exercício'}
-            </Text>
-
-            <Field
-              containerTestID="input-workout-history-edit-picker-search"
-              label="Buscar exercício"
-              onChangeText={setExerciseSearch}
-              placeholder="Digite o nome do exercício"
-              value={exerciseSearch}
-            />
-
-            <ScrollView
-              contentContainerStyle={styles.modalListContent}
-              keyboardShouldPersistTaps="handled"
-              onLayout={() => undefined}
-              style={styles.modalList}
-              testID="list-workout-history-edit-picker-results">
-              {pickerResults.map((exercise) => (
-                <Pressable
-                  key={exercise.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Selecionar ${exercise.name}`}
-                  onPress={() => handleSelectExercise(exercise)}
-                  style={styles.modalListItem}
-                  testID={`item-workout-history-edit-picker-${exercise.id}`}>
-                  <Text style={styles.modalListTitle}>{exercise.name}</Text>
-                  <Text style={styles.modalListSubtitle}>
-                    {getMuscleGroupLabel(exercise.muscleGroup)} · {getEquipmentLabel(exercise.equipment)}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-
-            <View style={styles.modalActions}>
-              <SecondaryButton
-                label="Novo exercício"
-                onPress={() => {
-                  closeExercisePicker();
-                  router.push(
-                    routes.exercises.custom({
-                      returnTo: 'historyEdit',
-                      contextId: historyEditContextIdRef.current,
-                    }),
-                  );
-                }}
-                style={{ flex: 1 }}
-              />
-              <PrimaryButton label="Fechar" onPress={closeExercisePicker} style={{ flex: 1 }} />
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <ExercisePickerModal
+        backdropTestID="modal-workout-history-edit-picker-backdrop"
+        excludedExerciseIds={pickerExcludedExerciseIds}
+        modalTestID="modal-workout-history-edit-picker"
+        onClose={closeExercisePicker}
+        onCreateCustom={() => {
+          closeExercisePicker();
+          router.push(
+            routes.exercises.custom({
+              returnTo: 'historyEdit',
+              contextId: historyEditContextIdRef.current,
+            }),
+          );
+        }}
+        onSelectExercise={handleSelectExercise}
+        testIDPrefix="workout-history-edit-picker"
+        title={exercisePickerMode?.kind === 'replace' ? 'Trocar exercício' : 'Adicionar exercício'}
+        visible={exercisePickerMode != null}
+      />
     </AppScreen>
   );
 }
@@ -1571,31 +1515,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.text,
   },
-  previousCell: {
-    flex: 1.6,
-    minHeight: 36,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.input,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.sm,
-  },
-  previousCellActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.panel,
-  },
-  previousCellText: {
-    fontFamily: typography.body,
-    fontSize: 13,
-    color: colors.text,
-    textAlign: 'center',
-    width: '100%',
-  },
-  previousCellTextMuted: {
-    color: colors.textMuted,
-  },
   cellInput: {
     flex: 1,
     minHeight: 40,
@@ -1642,60 +1561,6 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   bottomRow: {
-    flexDirection: 'row',
-    gap: spacing.md,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: colors.overlay,
-    justifyContent: 'flex-end',
-  },
-  modalCard: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radii.xl,
-    borderTopRightRadius: radii.xl,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.xxl,
-    gap: spacing.md,
-    maxHeight: '80%',
-    borderTopWidth: 1,
-    borderColor: colors.borderStrong,
-  },
-  modalTitle: {
-    fontFamily: typography.heading,
-    color: colors.text,
-    fontSize: 22,
-  },
-  modalList: {
-    flexShrink: 1,
-    flexGrow: 0,
-    maxHeight: 320,
-  },
-  modalListContent: {
-    gap: spacing.sm,
-    paddingBottom: spacing.xs,
-  },
-  modalListItem: {
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.panel,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-    gap: spacing.xs,
-  },
-  modalListTitle: {
-    fontFamily: typography.bodyStrong,
-    fontSize: 15,
-    color: colors.text,
-  },
-  modalListSubtitle: {
-    fontFamily: typography.body,
-    fontSize: 13,
-    color: colors.textMuted,
-  },
-  modalActions: {
     flexDirection: 'row',
     gap: spacing.md,
   },

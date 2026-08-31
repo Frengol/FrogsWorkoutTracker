@@ -1,15 +1,19 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 
 import { exportWorkoutCsv } from '@/src/modules/data-transfer/service';
+import { createFinishFeatureTour } from '@/src/modules/feature-tours/definitions';
+import { revealFeatureTourTargetInScrollView } from '@/src/modules/feature-tours/target-reveal';
+import { useContextualFeatureTour } from '@/src/modules/feature-tours/use-contextual-feature-tour';
 import { WorkoutMediaGallery } from '@/src/modules/media/components';
 import { captureWorkoutPhoto, listWorkoutMedia, pickWorkoutMediaFromLibrary, removeWorkoutMedia } from '@/src/modules/media/service';
 import {
@@ -33,6 +37,7 @@ import {
 import { setHomeSuccessNotice } from '@/src/shared/config/home-success-notice';
 import { getPrMetricLabel, getWorkoutTitleLabel } from '@/src/shared/copy/labels';
 import { AppDatePickerModal } from '@/src/shared/design/app-date-picker';
+import { FeatureTourTarget } from '@/src/shared/design/feature-tour';
 import { AppScreen, Card, Field, HeaderIconButton, MetricTile, PrimaryButton, ScreenHeader, SecondaryButton } from '@/src/shared/design/ui';
 import { routes } from '@/src/shared/navigation/routes';
 import { spacing, typography, colors, radii } from '@/src/shared/design/tokens';
@@ -41,7 +46,10 @@ import { formatDistance, formatNumber, formatPrMetricValue } from '@/src/shared/
 
 export default function FinishWorkoutScreen() {
   const { workoutId } = useLocalSearchParams<{ workoutId: string }>();
+  const { height: viewportHeight } = useWindowDimensions();
   const scrollRef = useRef<ScrollView | null>(null);
+  const currentScrollOffsetRef = useRef(0);
+  const tourInitialScrollOffsetRef = useRef(0);
   const [model, setModel] = useState(() => getWorkoutLiveModel(workoutId));
   const [prRecords, setPrRecords] = useState(() => listWorkoutPrs(workoutId));
   const [media, setMedia] = useState(() => listWorkoutMedia(workoutId));
@@ -322,6 +330,38 @@ export default function FinishWorkoutScreen() {
     router.replace(routes.workout.live(workoutId));
   };
 
+  const ensureFinishTargetVisible = useCallback(
+    (target: View | null) => revealFeatureTourTargetInScrollView({
+      getCurrentOffset: () => currentScrollOffsetRef.current,
+      scrollView: scrollRef.current,
+      target,
+      viewportHeight,
+    }),
+    [viewportHeight],
+  );
+
+  const shouldOfferQuickSave = Boolean(model?.workout.source === 'empty' && !quickSaveHidden && !quickSaveSuccess);
+  const shouldOfferRoutineUpdate = Boolean(routineUpdateSuggestion) && !routineUpdateHidden && !routineUpdateSuccess;
+  const finishFeatureTour = useMemo(
+    () => ({
+      ...createFinishFeatureTour({
+        canSaveToLibrary: shouldOfferQuickSave,
+        canUpdateRoutine: shouldOfferRoutineUpdate,
+      }),
+      onStart: () => {
+        tourInitialScrollOffsetRef.current = currentScrollOffsetRef.current;
+      },
+      onExit: () => {
+        scrollRef.current?.scrollTo({
+          y: tourInitialScrollOffsetRef.current,
+          animated: false,
+        });
+      },
+    }),
+    [shouldOfferQuickSave, shouldOfferRoutineUpdate],
+  );
+  useContextualFeatureTour(finishFeatureTour, Boolean(model));
+
   if (!model) {
     return (
       <AppScreen testID="screen-workout-finish-missing">
@@ -330,8 +370,6 @@ export default function FinishWorkoutScreen() {
     );
   }
 
-  const shouldOfferQuickSave = model.workout.source === 'empty' && !quickSaveHidden && !quickSaveSuccess;
-  const shouldOfferRoutineUpdate = Boolean(routineUpdateSuggestion) && !routineUpdateHidden && !routineUpdateSuccess;
   const muscleSetBreakdown = getWorkoutMuscleSetBreakdown(model);
   const sessionMetaMessageStyle =
     sessionMetaStatus === 'error'
@@ -341,7 +379,16 @@ export default function FinishWorkoutScreen() {
         : styles.sessionMetaMessageSaved;
 
   return (
-    <AppScreen scroll keyboardAware measuredFocusScreenName="workout-finish" scrollRef={scrollRef} testID="screen-workout-finish">
+    <AppScreen
+      scroll
+      keyboardAware
+      measuredFocusScreenName="workout-finish"
+      onScroll={(event) => {
+        currentScrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+      }}
+      scrollEventThrottle={16}
+      scrollRef={scrollRef}
+      testID="screen-workout-finish">
       <ScreenHeader
         eyebrow="Resumo"
         title="Treino salvo localmente"
@@ -349,15 +396,22 @@ export default function FinishWorkoutScreen() {
         backAction={handleReturnToLiveWorkout}
         backTestID="btn-workout-finish-back"
         trailing={
-          <HeaderIconButton
-            iconName="share-social-outline"
-            accessibilityLabel="Compartilhar treino em CSV"
-            onPress={() => {
-              handleShareWorkout().catch(() => undefined);
-            }}
-            disabled={isSharingWorkout}
-            testID="btn-workout-finish-share"
-          />
+          <FeatureTourTarget
+            id="tour-finish-share"
+            ensureVisible={ensureFinishTargetVisible}
+            testID="tour-target-finish-share">
+          <View>
+            <HeaderIconButton
+              iconName="share-social-outline"
+              accessibilityLabel="Compartilhar treino em CSV"
+              onPress={() => {
+                handleShareWorkout().catch(() => undefined);
+              }}
+              disabled={isSharingWorkout}
+              testID="btn-workout-finish-share"
+            />
+          </View>
+          </FeatureTourTarget>
         }
       />
 
@@ -431,6 +485,11 @@ export default function FinishWorkoutScreen() {
       ) : null}
 
       {shouldOfferQuickSave ? (
+        <FeatureTourTarget
+          id="tour-finish-save"
+          ensureVisible={ensureFinishTargetVisible}
+          testID="tour-target-finish-save">
+        <View>
         <Card variant="spotlight" testID="card-workout-finish-quick-save">
           <Text style={styles.quickSaveTitle}>Deseja salvar este treino na sua Biblioteca?</Text>
           <Text style={styles.quickSaveHint}>Isso cria um treino reutilizável sem mexer no histórico desta sessão.</Text>
@@ -481,6 +540,8 @@ export default function FinishWorkoutScreen() {
             </View>
           )}
         </Card>
+        </View>
+        </FeatureTourTarget>
       ) : null}
 
       {routineUpdateSuccess ? (
@@ -491,6 +552,11 @@ export default function FinishWorkoutScreen() {
       ) : null}
 
       {shouldOfferRoutineUpdate && routineUpdateSuggestion ? (
+        <FeatureTourTarget
+          id="tour-finish-update-routine"
+          ensureVisible={ensureFinishTargetVisible}
+          testID="tour-target-finish-update-routine">
+        <View>
         <Card variant="spotlight" testID="card-workout-finish-routine-update">
           <Text style={styles.quickSaveTitle}>{`Deseja atualizar a rotina "${routineUpdateSuggestion.routineName}"?`}</Text>
           <Text style={styles.quickSaveHint}>
@@ -513,6 +579,8 @@ export default function FinishWorkoutScreen() {
             />
           </View>
         </Card>
+        </View>
+        </FeatureTourTarget>
       ) : null}
 
       {feedbackMessage ? (

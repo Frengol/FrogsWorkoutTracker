@@ -16,11 +16,34 @@ type FakeFolderRow = {
   deleted_at: string | null;
 };
 
+type FakeExerciseRow = {
+  id: string;
+  created_at: string;
+  slug: string;
+  name: string;
+  muscle_group: string;
+  secondary_muscles_json: string;
+  equipment: string;
+  modality: string;
+  is_custom: number;
+  instructions: string;
+  deleted_at: string | null;
+  updated_at: string;
+  version: number;
+  schema_version: number;
+  remote_id: string | null;
+  sync_state: string;
+  last_exported_at: string | null;
+  origin_device_id: string;
+};
+
 type FakeDatabaseState = {
   userVersion: number;
   meta: Map<string, string>;
   users: Array<{ id: string }>;
   exerciseColumns: string[];
+  exercises: FakeExerciseRow[];
+  bodyMeasurementColumns: string[];
   routines: FakeRoutineRow[];
   routineFolders: FakeFolderRow[];
 };
@@ -50,6 +73,29 @@ const buildFakeDatabase = (seed?: Partial<FakeDatabaseState>) => {
       'is_custom',
       'instructions',
     ],
+    exercises: [],
+    bodyMeasurementColumns: [
+      'id',
+      'created_at',
+      'updated_at',
+      'deleted_at',
+      'version',
+      'schema_version',
+      'remote_id',
+      'sync_state',
+      'last_exported_at',
+      'origin_device_id',
+      'user_id',
+      'recorded_at',
+      'weight_kg',
+      'chest_cm',
+      'waist_cm',
+      'hips_cm',
+      'left_biceps_cm',
+      'right_biceps_cm',
+      'thigh_cm',
+      'note',
+    ],
     routines: [],
     routineFolders: [],
     ...seed,
@@ -63,6 +109,14 @@ const buildFakeDatabase = (seed?: Partial<FakeDatabaseState>) => {
 
     if (sql.includes('ALTER TABLE exercises_v12 RENAME TO exercises')) {
       state.exerciseColumns = state.exerciseColumns.filter((column) => column !== 'is_archived');
+      return;
+    }
+
+    if (sql === 'ALTER TABLE body_measurements_v16 RENAME TO body_measurements') {
+      state.bodyMeasurementColumns = state.bodyMeasurementColumns
+        .filter((column) => column !== 'arm_cm')
+        .filter((column) => column !== 'left_biceps_cm' && column !== 'right_biceps_cm')
+        .concat(['left_biceps_cm', 'right_biceps_cm']);
       return;
     }
 
@@ -126,8 +180,16 @@ const buildFakeDatabase = (seed?: Partial<FakeDatabaseState>) => {
       return routine ? { created_at: routine.created_at } : null;
     }
 
-    if (sql === 'SELECT id FROM exercises WHERE slug = ? LIMIT 1') {
-      return null;
+    if (
+      sql === 'SELECT id FROM exercises WHERE slug = ? LIMIT 1' ||
+      sql === 'SELECT id FROM exercises WHERE slug = ? AND is_custom = 0 LIMIT 1'
+    ) {
+      const exercise = state.exercises.find(
+        (entry) =>
+          entry.slug === String(args[0]) &&
+          (sql.includes('is_custom = 0') ? entry.is_custom === 0 : true),
+      );
+      return exercise ? { id: exercise.id } : null;
     }
 
     return null;
@@ -136,6 +198,14 @@ const buildFakeDatabase = (seed?: Partial<FakeDatabaseState>) => {
   const getAllSync = jest.fn((sql: string) => {
     if (sql === 'PRAGMA table_info(exercises)') {
       return state.exerciseColumns.map((name) => ({ name }));
+    }
+
+    if (sql === 'PRAGMA table_info(body_measurements)') {
+      return state.bodyMeasurementColumns.map((name) => ({ name }));
+    }
+
+    if (sql === 'PRAGMA foreign_key_check') {
+      return [];
     }
 
     return [];
@@ -154,6 +224,47 @@ const buildFakeDatabase = (seed?: Partial<FakeDatabaseState>) => {
 
     if (sql.includes('INSERT INTO users')) {
       state.users.push({ id: String(args[0]) });
+      return;
+    }
+
+    if (sql.includes('INSERT INTO exercises')) {
+      state.exercises.push({
+        id: String(args[0]),
+        created_at: String(args[1]),
+        slug: String(args[10]),
+        name: String(args[11]),
+        muscle_group: String(args[12]),
+        secondary_muscles_json: String(args[13]),
+        equipment: String(args[14]),
+        modality: String(args[15]),
+        is_custom: Number(args[16]),
+        instructions: String(args[17]),
+        deleted_at: args[3] == null ? null : String(args[3]),
+        updated_at: String(args[2]),
+        version: Number(args[4]),
+        schema_version: Number(args[5]),
+        remote_id: args[6] == null ? null : String(args[6]),
+        sync_state: String(args[7]),
+        last_exported_at: args[8] == null ? null : String(args[8]),
+        origin_device_id: String(args[9]),
+      });
+      return;
+    }
+
+    if (sql.includes('UPDATE exercises') && sql.includes('WHERE id = ? AND is_custom = 0')) {
+      const exercise = state.exercises.find(
+        (entry) => entry.id === String(args[7]) && entry.is_custom === 0,
+      );
+      if (exercise) {
+        exercise.name = String(args[0]);
+        exercise.muscle_group = String(args[1]);
+        exercise.secondary_muscles_json = String(args[2]);
+        exercise.equipment = String(args[3]);
+        exercise.modality = String(args[4]);
+        exercise.instructions = String(args[5]);
+        exercise.updated_at = String(args[6]);
+        exercise.deleted_at = null;
+      }
       return;
     }
 
@@ -342,9 +453,33 @@ describe('database routine seed bootstrap', () => {
     expect(exerciseInsertSql).not.toContain('is_archived');
   });
 
-  it('commits v15 before synchronizing the catalog in its own retryable transaction', () => {
+  it('upgrades published v14 through v15, v16 and v17 before synchronizing the catalog', () => {
     const { fake, databaseModule } = loadDatabaseModule(
-      { userVersion: 14, users: [{ id: 'user-existing' }] },
+      {
+        userVersion: 14,
+        users: [{ id: 'user-existing' }],
+        bodyMeasurementColumns: [
+          'id',
+          'created_at',
+          'updated_at',
+          'deleted_at',
+          'version',
+          'schema_version',
+          'remote_id',
+          'sync_state',
+          'last_exported_at',
+          'origin_device_id',
+          'user_id',
+          'recorded_at',
+          'weight_kg',
+          'chest_cm',
+          'waist_cm',
+          'hips_cm',
+          'arm_cm',
+          'thigh_cm',
+          'note',
+        ],
+      },
       {
         exerciseCatalog: [
           {
@@ -371,8 +506,17 @@ describe('database routine seed bootstrap', () => {
       'PRAGMA user_version = 15',
       'COMMIT',
       'BEGIN IMMEDIATE TRANSACTION',
+      'PRAGMA user_version = 16',
+      'COMMIT',
+      'BEGIN IMMEDIATE TRANSACTION',
+      'PRAGMA user_version = 17',
+      'COMMIT',
+      'BEGIN IMMEDIATE TRANSACTION',
       'COMMIT',
     ]);
+    expect(fake.state.userVersion).toBe(17);
+    expect(fake.state.bodyMeasurementColumns).toEqual(expect.arrayContaining(['left_biceps_cm', 'right_biceps_cm']));
+    expect(fake.state.bodyMeasurementColumns).not.toContain('arm_cm');
   });
 
   it('can synchronize the current catalog inside a caller-owned restore transaction', () => {
@@ -408,6 +552,149 @@ describe('database routine seed bootstrap', () => {
     expect(catalogInsert?.[12]).toBe('Remada serrote articulada');
   });
 
+  it('does not write when asked to materialize a slug outside the bundled catalog allowlist', () => {
+    const { fake, databaseModule } = loadDatabaseModule(
+      { userVersion: 16, users: [{ id: 'user-existing' }] },
+      {
+        exerciseCatalog: [
+          {
+            slug: 'known-standard',
+            name: 'Exercício oficial',
+            muscleGroup: 'back',
+            secondaryMuscles: ['biceps'],
+            equipment: 'machine',
+            modality: 'strength',
+            instructions: 'Instruções oficiais.',
+          },
+        ],
+      },
+    );
+    fake.db.execSync.mockClear();
+    fake.db.getFirstSync.mockClear();
+    fake.db.runSync.mockClear();
+
+    expect(
+      databaseModule.ensureStandardExerciseWithinTransaction('unknown-standard', 'restore-device'),
+    ).toBeNull();
+    expect(fake.db.getFirstSync).not.toHaveBeenCalled();
+    expect(fake.db.runSync).not.toHaveBeenCalled();
+    expect(fake.db.execSync).not.toHaveBeenCalled();
+  });
+
+  it('refreshes and reactivates an existing standard from official catalog metadata', () => {
+    const { fake, databaseModule } = loadDatabaseModule(
+      {
+        userVersion: 16,
+        users: [{ id: 'user-existing' }],
+        exercises: [
+          {
+            id: 'standard-existing',
+            created_at: '2025-01-01T00:00:00.000Z',
+            updated_at: '2025-01-01T00:00:00.000Z',
+            deleted_at: '2026-01-01T00:00:00.000Z',
+            version: 1,
+            schema_version: 16,
+            remote_id: null,
+            sync_state: 'local_only',
+            last_exported_at: null,
+            origin_device_id: 'old-device',
+            slug: 'known-standard',
+            name: 'Nome antigo',
+            muscle_group: 'chest',
+            secondary_muscles_json: '[]',
+            equipment: 'barbell',
+            modality: 'cardio',
+            is_custom: 0,
+            instructions: 'Instruções antigas.',
+          },
+        ],
+      },
+      {
+        exerciseCatalog: [
+          {
+            slug: 'known-standard',
+            name: 'Exercício oficial',
+            muscleGroup: 'back',
+            secondaryMuscles: ['biceps'],
+            equipment: 'machine',
+            modality: 'strength',
+            instructions: 'Instruções oficiais.',
+          },
+        ],
+      },
+    );
+    fake.db.execSync.mockClear();
+    fake.db.runSync.mockClear();
+
+    expect(
+      databaseModule.ensureStandardExerciseWithinTransaction('known-standard', 'restore-device'),
+    ).toBe('standard-existing');
+    expect(fake.state.exercises[0]).toEqual(
+      expect.objectContaining({
+        id: 'standard-existing',
+        slug: 'known-standard',
+        name: 'Exercício oficial',
+        muscle_group: 'back',
+        secondary_muscles_json: '["biceps"]',
+        equipment: 'machine',
+        modality: 'strength',
+        instructions: 'Instruções oficiais.',
+        deleted_at: null,
+        updated_at: '2026-04-21T12:00:00.000Z',
+        origin_device_id: 'old-device',
+      }),
+    );
+    expect(fake.db.execSync).not.toHaveBeenCalled();
+  });
+
+  it('creates a missing allowlisted standard with the normal entity base and returns its id', () => {
+    const { fake, databaseModule } = loadDatabaseModule(
+      { userVersion: 16, users: [{ id: 'user-existing' }] },
+      {
+        exerciseCatalog: [
+          {
+            slug: 'known-standard',
+            name: 'Exercício oficial',
+            muscleGroup: 'back',
+            secondaryMuscles: ['biceps'],
+            equipment: 'machine',
+            modality: 'strength',
+            instructions: 'Instruções oficiais.',
+          },
+        ],
+      },
+    );
+    fake.db.execSync.mockClear();
+    fake.db.runSync.mockClear();
+
+    expect(
+      databaseModule.ensureStandardExerciseWithinTransaction('known-standard', 'restore-device'),
+    ).toBe('entity-1');
+    expect(fake.state.exercises).toEqual([
+      expect.objectContaining({
+        id: 'entity-1',
+        created_at: '2026-04-21T12:00:00.000Z',
+        updated_at: '2026-04-21T12:00:00.000Z',
+        deleted_at: null,
+        version: 1,
+        schema_version: 17,
+        remote_id: null,
+        sync_state: 'local_only',
+        last_exported_at: null,
+        origin_device_id: 'restore-device',
+        slug: 'known-standard',
+        name: 'Exercício oficial',
+        muscle_group: 'back',
+        secondary_muscles_json: '["biceps"]',
+        equipment: 'machine',
+        modality: 'strength',
+        is_custom: 0,
+        instructions: 'Instruções oficiais.',
+      }),
+    ]);
+    expect(fake.db.execSync).not.toHaveBeenCalled();
+  });
+
   it('retries catalog synchronization after a failed initialization without rerunning v15', () => {
     const { fake, databaseModule } = loadDatabaseModule(
       { userVersion: 14, users: [{ id: 'user-existing' }] },
@@ -428,7 +715,7 @@ describe('database routine seed bootstrap', () => {
     );
 
     expect(() => databaseModule.initializeDatabase()).toThrow('simulated catalog sync failure');
-    expect(fake.state.userVersion).toBe(15);
+    expect(fake.state.userVersion).toBe(17);
     expect(fake.db.execSync).toHaveBeenCalledWith('ROLLBACK');
 
     expect(() => databaseModule.initializeDatabase()).not.toThrow();
@@ -468,7 +755,7 @@ describe('database routine seed bootstrap', () => {
 
     databaseModule.initializeDatabase();
 
-    expect(fake.state.userVersion).toBe(15);
+    expect(fake.state.userVersion).toBe(17);
     expect(fake.state.exerciseColumns).not.toContain('is_archived');
     expect(fake.db.execSync).toHaveBeenCalledWith(expect.stringContaining('CREATE TABLE exercises_v12'));
     expect(fake.db.execSync).toHaveBeenCalledWith('DROP TABLE exercises');
@@ -483,7 +770,7 @@ describe('database routine seed bootstrap', () => {
 
     databaseModule.initializeDatabase();
 
-    expect(fake.state.userVersion).toBe(15);
+    expect(fake.state.userVersion).toBe(17);
     expect(fake.db.execSync).toHaveBeenCalledWith(
       "ALTER TABLE user_preferences ADD COLUMN rest_timer_display_format TEXT NOT NULL DEFAULT 'seconds'",
     );

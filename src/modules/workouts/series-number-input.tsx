@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 
 import { useMeasuredFocusField } from '@/src/shared/design/measured-focus';
+import { colors } from '@/src/shared/design/tokens';
 
 const NUMERIC_INPUT_SCROLL_THRESHOLD = 12;
 
@@ -24,6 +25,7 @@ type SeriesNumberInputProps = TextInputProps & {
 export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
   (
     {
+      caretHidden = false,
       defaultValue,
       measuredFocusDisabled = false,
       measuredFocusId,
@@ -36,6 +38,8 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
       onTouchStart,
       placeholder = '-',
       placeholderTextColor,
+      selectionColor = colors.primary,
+      cursorColor = selectionColor,
       style,
       testID,
       value,
@@ -190,12 +194,15 @@ export const SeriesNumberInput = forwardRef<TextInput, SeriesNumberInputProps>(
         {isEditing ? (
           <TextInput
             {...props}
+            caretHidden={caretHidden}
+            cursorColor={cursorColor}
             defaultValue={isControlled ? undefined : uncontrolledText}
-            placeholder={placeholder}
+            placeholder=""
             placeholderTextColor={placeholderTextColor}
             ref={setInputRef}
             rejectResponderTermination={false}
             scrollEnabled={false}
+            selectionColor={selectionColor}
             style={[styles.editorInput, editorTextStyle]}
             testID={testID ? `${testID}-editor` : undefined}
             value={isControlled ? value : undefined}

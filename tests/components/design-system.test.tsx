@@ -1,5 +1,5 @@
 import React from 'react';
-import { ScrollView } from 'react-native';
+import { ScrollView, StyleSheet } from 'react-native';
 
 import {
   AppScreen,
@@ -11,11 +11,27 @@ import {
   PrimaryButton,
   SecondaryButton,
 } from '@/src/shared/design/ui';
+import { RESPONSIVE_CONTENT_MAX_WIDTH } from '@/src/shared/design/responsive-layout';
 import { MeasuredFocusProvider } from '@/src/shared/design/measured-focus';
 import type { MeasuredFocusController } from '@/src/shared/utils/keyboard';
 import { act, fireEvent, renderScreen } from '@/tests/utils/render';
 
 describe('shared design ui', () => {
+  it('keeps screen content on the responsive rail instead of stretching across large windows', () => {
+    const screen = renderScreen(
+      <AppScreen scroll testID="screen-design-system-responsive">
+        <PrimaryButton label="Salvar" onPress={jest.fn()} testID="btn-responsive-content" />
+      </AppScreen>,
+    );
+
+    const scrollView = screen.UNSAFE_getByType(ScrollView);
+    const contentStyle = StyleSheet.flatten(scrollView.props.contentContainerStyle);
+
+    expect(contentStyle).toEqual(
+      expect.objectContaining({ width: '100%', maxWidth: RESPONSIVE_CONTENT_MAX_WIDTH, alignSelf: 'center' }),
+    );
+  });
+
   it('renders critical primitives and supports interaction states', () => {
     const onPrimaryPress = jest.fn();
     const onSecondaryPress = jest.fn();

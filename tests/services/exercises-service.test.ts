@@ -185,6 +185,56 @@ describe('exercises service', () => {
     ]);
   });
 
+  it('finds common Brazilian aliases on their canonical exercise rows', () => {
+    (database.getAllSync as jest.Mock).mockReturnValue([
+      {
+        id: 'exercise-lat-pulldown',
+        name: 'Puxada alta',
+        slug: 'lat-pulldown',
+        muscleGroup: 'back',
+        equipment: 'cable',
+        isCustom: false,
+      },
+      {
+        id: 'exercise-cable-pushdown',
+        name: 'Tríceps barra na polia',
+        slug: 'cable-pushdown',
+        muscleGroup: 'triceps',
+        equipment: 'cable',
+        isCustom: false,
+      },
+      {
+        id: 'exercise-incline-curl',
+        name: 'Rosca inclinada banco com halteres',
+        slug: 'incline-dumbbell-curl',
+        muscleGroup: 'biceps',
+        equipment: 'dumbbell',
+        isCustom: false,
+      },
+      {
+        id: 'exercise-cable-kickback',
+        name: 'Coice glúteo na polia',
+        slug: 'cable-kickback',
+        muscleGroup: 'glutes',
+        equipment: 'cable',
+        isCustom: false,
+      },
+    ]);
+
+    expect(listExercises({ search: 'Pulley frente' }).map((exercise) => exercise.id)).toEqual([
+      'exercise-lat-pulldown',
+    ]);
+    expect(listExercises({ search: 'Tríceps pulley' }).map((exercise) => exercise.id)).toEqual([
+      'exercise-cable-pushdown',
+    ]);
+    expect(listExercises({ search: 'Rosca 45°' }).map((exercise) => exercise.id)).toEqual([
+      'exercise-incline-curl',
+    ]);
+    expect(listExercises({ search: 'Glúteo na polia' }).map((exercise) => exercise.id)).toEqual([
+      'exercise-cable-kickback',
+    ]);
+  });
+
   it('reads custom exercise usage across workouts, routines, records and snapshots', () => {
     (database.getFirstSync as jest.Mock).mockImplementation((sql: string) => {
       if (sql.includes('FROM workout_exercises')) {
@@ -299,6 +349,44 @@ describe('exercises service', () => {
     );
     expect((database.getAllSync as jest.Mock).mock.calls[0][0]).not.toContain('is_archived');
     expect((database.getAllSync as jest.Mock).mock.calls[1][0]).not.toContain('is_archived');
+  });
+
+  it('excludes exercise ids before search ranking, offset and display limits', () => {
+    (database.getAllSync as jest.Mock).mockReturnValue([
+      {
+        id: 'exercise-current',
+        name: 'Supino reto',
+        slug: 'bench-press',
+        muscleGroup: 'chest',
+        equipment: 'barbell',
+        isCustom: false,
+      },
+      {
+        id: 'exercise-visible',
+        name: 'Supino reto com halteres',
+        slug: 'dumbbell-bench-press',
+        muscleGroup: 'chest',
+        equipment: 'dumbbell',
+        isCustom: false,
+      },
+      {
+        id: 'exercise-later',
+        name: 'Supino reto articulado',
+        slug: 'machine-bench-press',
+        muscleGroup: 'chest',
+        equipment: 'machine',
+        isCustom: false,
+      },
+    ]);
+
+    expect(
+      listExercises({
+        search: 'Supino reto',
+        excludedExerciseIds: ['exercise-current'],
+        offset: 0,
+        limit: 1,
+      }).map((exercise) => exercise.id),
+    ).toEqual(['exercise-visible']);
   });
 
   it('filters exercises by plate equipment', () => {

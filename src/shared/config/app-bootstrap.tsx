@@ -13,6 +13,7 @@ import { bootstrapIdentity, getIdentitySnapshot } from '@/src/modules/identity/s
 import {
   cancelScheduledNotification,
   initializeLocalNotifications,
+  reconcilePresentedRestNotifications,
   registerNotificationResponseListener,
   syncWorkoutReminderNotifications,
 } from '@/src/modules/notifications/service';
@@ -121,6 +122,7 @@ export const AppBootstrapProvider = ({ children }: PropsWithChildren) => {
       phase: 'start',
     });
     initializeLocalNotifications()
+      .then(() => reconcilePresentedRestNotifications())
       .then(() => syncWorkoutReminderNotifications())
       .then((scheduledCount) => {
         recordDiagnosticEvent({
@@ -166,6 +168,17 @@ export const AppBootstrapProvider = ({ children }: PropsWithChildren) => {
     }
 
     const appStateSubscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        reconcilePresentedRestNotifications().catch((error) => {
+          recordDiagnosticError({
+            scope: 'service',
+            operation: 'notifications.reconcilePresentedRest.foreground',
+            code: 'presented_rest_reconcile_failed',
+            error,
+          });
+        });
+      }
+
       if (nextState === 'background' || nextState === 'inactive') {
         recordDiagnosticEvent({
           scope: 'service',

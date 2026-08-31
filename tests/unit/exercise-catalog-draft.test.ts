@@ -131,7 +131,7 @@ describe('exercise catalog draft csv', () => {
     const validEquipment = new Set<string>(equipmentOptions);
     const validModalities = new Set<string>(modalityOptions);
 
-    expect(rows).toHaveLength(302);
+    expect(rows).toHaveLength(313);
 
     for (const row of rows) {
       expect(row.slug).toBeTruthy();
@@ -447,5 +447,131 @@ describe('exercise catalog draft csv', () => {
       .map((row) => row.name);
 
     expect(redundantNewGripNames).toEqual([]);
+  });
+
+  it('contains the approved Brazilian additions with reviewed editorial metadata', () => {
+    const { rows } = parseDraftCsv(fs.readFileSync(draftPath, 'utf8'));
+    const rowBySlug = new Map(rows.map((row) => [row.slug, row]));
+
+    expect(rowBySlug.get('push-up')).toMatchObject({
+      name: 'Flexão de braço',
+      aliases: 'Push-Up|Traditional Push-Up|Flexão tradicional',
+      muscleGroup: 'chest',
+      secondaryMuscles: 'triceps|shoulders',
+      equipment: 'bodyweight',
+      modality: 'bodyweight',
+      equipmentDetail: 'Peso corporal',
+      status: 'novo',
+    });
+    expect(rowBySlug.get('dumbbell-shrug')).toMatchObject({
+      name: 'Encolhimento com halteres',
+      aliases: 'Dumbbell Shrug|Encolhimento de ombros com halteres',
+      muscleGroup: 'shoulders',
+      secondaryMuscles: 'back|forearms',
+      equipment: 'dumbbell',
+      modality: 'strength',
+      equipmentDetail: 'Halteres',
+      status: 'novo',
+    });
+    expect(rowBySlug.get('floor-crunch')).toMatchObject({
+      name: 'Abdominal supra no solo',
+      aliases: 'Floor Crunch|Crunch|Abdominal supra curto|Abdominal curto',
+      muscleGroup: 'core',
+      secondaryMuscles: '',
+      equipment: 'bodyweight',
+      modality: 'strength',
+      equipmentDetail: 'Peso corporal',
+      status: 'novo',
+    });
+    expect(rowBySlug.get('vertical-leg-press')).toMatchObject({
+      name: 'Leg press vertical',
+      aliases: 'Vertical Leg Press|90-Degree Leg Press|Leg press 90°',
+      muscleGroup: 'quads',
+      secondaryMuscles: 'glutes',
+      equipment: 'machine',
+      modality: 'strength',
+      equipmentDetail: 'Máquina guiada',
+      status: 'novo',
+    });
+    expect(rowBySlug.get('smith-machine-hip-thrust')).toMatchObject({
+      name: 'Elevação pélvica no smith',
+      aliases: 'Smith Machine Hip Thrust|Hip Thrust no Smith',
+      muscleGroup: 'glutes',
+      secondaryMuscles: 'hamstrings',
+      equipment: 'smith_machine',
+      modality: 'strength',
+      equipmentDetail: 'Smith',
+      status: 'novo',
+    });
+    expect(rowBySlug.get('smith-machine-shoulder-press')).toMatchObject({
+      name: 'Desenvolvimento no smith',
+      aliases: 'Smith Machine Shoulder Press|Desenvolvimento de ombros no Smith',
+      muscleGroup: 'shoulders',
+      secondaryMuscles: 'triceps',
+      equipment: 'smith_machine',
+      modality: 'strength',
+      equipmentDetail: 'Smith',
+      status: 'novo',
+    });
+    expect(rowBySlug.get('single-leg-45-degree-leg-press')).toMatchObject({
+      name: 'Leg press 45 unilateral',
+      aliases: 'Single-Leg 45-Degree Leg Press|Single-Leg Leg Press|Leg press unilateral',
+      muscleGroup: 'quads',
+      secondaryMuscles: 'glutes',
+      equipment: 'machine',
+      modality: 'strength',
+      equipmentDetail: 'Máquina guiada',
+      status: 'novo',
+    });
+    expect(rowBySlug.get('abdominal-rower')).toMatchObject({
+      name: 'Abdominal remador',
+      aliases: 'Rower Sit-Up|Rower Crunch',
+      muscleGroup: 'core',
+      secondaryMuscles: '',
+      equipment: 'bodyweight',
+      modality: 'strength',
+      equipmentDetail: 'Peso corporal',
+      status: 'novo',
+    });
+    expect(rowBySlug.get('single-leg-glute-bridge')).toMatchObject({
+      name: 'Ponte de glúteos unilateral',
+      aliases: 'Single-Leg Glute Bridge|Elevação pélvica unilateral no chão',
+      muscleGroup: 'glutes',
+      secondaryMuscles: 'hamstrings',
+      equipment: 'bodyweight',
+      modality: 'strength',
+      equipmentDetail: 'Peso corporal',
+      status: 'novo',
+    });
+    expect(rowBySlug.get('smith-machine-stiff-leg-deadlift')).toMatchObject({
+      name: 'Stiff no smith',
+      aliases: 'Smith Machine Stiff-Leg Deadlift|Stiff Smith',
+      muscleGroup: 'hamstrings',
+      secondaryMuscles: 'glutes',
+      equipment: 'smith_machine',
+      modality: 'strength',
+      equipmentDetail: 'Smith',
+      status: 'novo',
+    });
+    expect(rowBySlug.get('machine-pullover')).toMatchObject({
+      name: 'Pullover na máquina',
+      aliases: 'Machine Pullover|Pullover articulado',
+      muscleGroup: 'back',
+      secondaryMuscles: 'chest',
+      equipment: 'machine',
+      modality: 'strength',
+      equipmentDetail: 'Máquina guiada',
+      status: 'novo',
+    });
+  });
+
+  it('keeps the approved Brazilian aliases on existing rows', () => {
+    const { rows } = parseDraftCsv(fs.readFileSync(draftPath, 'utf8'));
+    const rowBySlug = new Map(rows.map((row) => [row.slug, row]));
+
+    expect(rowBySlug.get('lat-pulldown')?.aliases).toBe('Lat Pulldown|Puxada frontal|Pulley frente');
+    expect(rowBySlug.get('cable-pushdown')?.aliases).toBe('Cable Pushdown|Tríceps pulley');
+    expect(rowBySlug.get('incline-dumbbell-curl')?.aliases).toBe('Incline Dumbbell Curl|Rosca 45°');
+    expect(rowBySlug.get('cable-kickback')?.aliases).toBe('Cable Kickback|Glúteo na polia');
   });
 });

@@ -41,6 +41,14 @@ describe('workout ui store', () => {
     expect(useWorkoutUiStore.getState().latestPrMessage).toBe('Novo PR');
   });
 
+  it('keeps an explicit rest deadline shared with the notification scheduler', () => {
+    const endsAtMs = Date.now() + 90_000;
+
+    useWorkoutUiStore.getState().startRest(90, null, 'set-deadline', 'workout-deadline', endsAtMs);
+
+    expect(useWorkoutUiStore.getState().restEndsAt).toBe(endsAtMs);
+  });
+
   it('ignores rest adjustments when no timer is active and clamps the countdown to zero', () => {
     useWorkoutUiStore.getState().adjustRest(15);
     expect(useWorkoutUiStore.getState().restSeconds).toBe(0);

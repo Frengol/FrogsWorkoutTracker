@@ -166,6 +166,17 @@ describe('DataScreen', () => {
     expect(screen.queryByText('frog.csv · concluída')).toBeNull();
   });
 
+  it('describes imports by content without claiming that manual backups use the Auto Backup file name', () => {
+    const screen = renderScreen(<DataScreen />);
+
+    expect(
+      screen.getByText(
+        'Você pode importar treinos CSV do Frogs ou do Hevy, rotinas JSON do Frogs e cópias de segurança JSON geradas pelo Frogs. A importação identifica o conteúdo mesmo que o arquivo tenha sido renomeado.',
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/frog-backup-v1\.json/i)).toBeNull();
+  });
+
   it('opens a discreet support email contact before Android auto backup', async () => {
     const screen = renderScreen(<DataScreen />);
     const contactTitle = 'Sugestões ou problemas?';

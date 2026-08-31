@@ -28,6 +28,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useKeyboardHeight, useMeasuredScrollViewFocus } from '@/src/shared/utils/keyboard';
 
 import { MeasuredFocusProvider, MeasuredTextInput, useMeasuredFocusField } from './measured-focus';
+import { responsiveContentColumnStyle } from './responsive-layout';
 import { colors, radii, shadows, spacing, typography } from './tokens';
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
@@ -97,7 +98,12 @@ export const AppScreen = ({
   const body = scroll ? (
     <ScrollView
       ref={resolvedScrollRef}
-      contentContainerStyle={[styles.scrollContent, contentContainerStyle, { paddingBottom: contentPaddingBottom }]}
+      contentContainerStyle={[
+        styles.scrollContent,
+        contentContainerStyle,
+        responsiveContentColumnStyle,
+        { paddingBottom: contentPaddingBottom },
+      ]}
       keyboardDismissMode={isKeyboardAware ? 'on-drag' : 'none'}
       keyboardShouldPersistTaps="handled"
       onScroll={handleScroll}
@@ -106,7 +112,9 @@ export const AppScreen = ({
       {children}
     </ScrollView>
   ) : (
-    <View style={[styles.screenContent, contentContainerStyle, { paddingBottom: contentPaddingBottom }]}>{children}</View>
+    <View style={[styles.screenContent, contentContainerStyle, responsiveContentColumnStyle, { paddingBottom: contentPaddingBottom }]}>
+      {children}
+    </View>
   );
 
   return (

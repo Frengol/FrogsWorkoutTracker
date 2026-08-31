@@ -51,7 +51,7 @@ import {
 } from '@/src/modules/workouts/service';
 import { clearHomeSuccessNotice, consumeHomeSuccessNotice } from '@/src/shared/config/home-success-notice';
 import { routes } from '@/src/shared/navigation/routes';
-import { act, fireEvent, renderScreen, waitFor } from '@/tests/utils/render';
+import { act, fireEvent, renderScreen, waitFor, within } from '@/tests/utils/render';
 
 const createWorkoutModel = (overrides?: Partial<any>) => ({
   workout: {
@@ -109,6 +109,12 @@ describe('FinishWorkoutScreen', () => {
 
     expect(screen.getByTestId('screen-workout-finish')).toBeTruthy();
     expect(screen.getByTestId('card-workout-finish-session-meta')).toBeTruthy();
+    expect(
+      within(screen.getByTestId('tour-target-finish-share')).getByTestId('btn-workout-finish-share'),
+    ).toBeTruthy();
+    expect(
+      within(screen.getByTestId('tour-target-finish-save')).getByTestId('card-workout-finish-quick-save'),
+    ).toBeTruthy();
     expect(screen.getByTestId('card-workout-finish-muscle-breakdown')).toBeTruthy();
     expect(screen.getByText('Recordes desta sessão')).toBeTruthy();
     expect(screen.getByText('Séries por músculo')).toBeTruthy();

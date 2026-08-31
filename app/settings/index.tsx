@@ -1,10 +1,19 @@
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AppState, Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
 
 import { useAppUpdateStatus } from '@/src/modules/app-update/service';
+import { settingsFeatureTour } from '@/src/modules/feature-tours/definitions';
+import { revealFeatureTourTargetInScrollView } from '@/src/modules/feature-tours/target-reveal';
+import { useContextualFeatureTour } from '@/src/modules/feature-tours/use-contextual-feature-tour';
 import { getIdentitySnapshot, saveLocalProfileSettings } from '@/src/modules/identity/service';
+import {
+  getRestAlertCapability,
+  hasExactAlarmAccessBridge,
+  openNotificationSettings,
+  type RestAlertCapability,
+} from '@/src/modules/notifications/access';
 import { syncWorkoutReminderNotifications } from '@/src/modules/notifications/service';
 import {
   formatRestTimerInput,
@@ -37,6 +46,8 @@ import {
 } from '@/src/shared/design/ui';
 import { colors, radii, spacing, typography } from '@/src/shared/design/tokens';
 import { TimePickerModal } from '@/src/shared/design/time-picker-modal';
+import { useAppDialog } from '@/src/shared/design/app-dialog';
+import { FeatureTourTarget, useFeatureTour } from '@/src/shared/design/feature-tour';
 import { useAppBootstrap } from '@/src/shared/config/app-bootstrap';
 import { routes } from '@/src/shared/navigation/routes';
 import type { RestTimerDisplayFormat } from '@/src/shared/types/domain';
@@ -56,9 +67,40 @@ const reminderDayOptions = [
 ] as const;
 
 export default function SettingsScreen() {
+  const dialog = useAppDialog();
+  const { startTour } = useFeatureTour();
   const snapshot = useMemo(() => getIdentitySnapshot(), []);
   const { refresh } = useAppBootstrap();
+  const { height: viewportHeight } = useWindowDimensions();
   const isAndroid = Platform.OS === 'android';
+  const settingsScrollRef = useRef<ScrollView | null>(null);
+  const currentScrollOffsetRef = useRef(0);
+  const tourInitialScrollOffsetRef = useRef(0);
+  const ensureSettingsTargetVisible = useCallback(
+    (target: View | null) => revealFeatureTourTargetInScrollView({
+      getCurrentOffset: () => currentScrollOffsetRef.current,
+      scrollView: settingsScrollRef.current,
+      target,
+      viewportHeight,
+    }),
+    [viewportHeight],
+  );
+  const contextualSettingsTour = useMemo(
+    () => ({
+      ...settingsFeatureTour,
+      onStart: () => {
+        tourInitialScrollOffsetRef.current = currentScrollOffsetRef.current;
+      },
+      onExit: () => {
+        settingsScrollRef.current?.scrollTo({
+          y: tourInitialScrollOffsetRef.current,
+          animated: false,
+        });
+      },
+    }),
+    [],
+  );
+  useContextualFeatureTour(contextualSettingsTour);
   const initialRestTimerDisplayFormat = normalizeRestTimerDisplayFormat(snapshot.preferences?.restTimerDisplayFormat);
   const [displayName, setDisplayName] = useState(snapshot.user?.displayName ?? '');
   const [experienceLevel, setExperienceLevel] = useState<'beginner' | 'intermediate' | 'advanced'>(
@@ -74,6 +116,9 @@ export default function SettingsScreen() {
   const [restTimerDisplayFormat, setRestTimerDisplayFormat] = useState<RestTimerDisplayFormat>(initialRestTimerDisplayFormat);
   const [restTimerNotificationEnabled, setRestTimerNotificationEnabled] = useState(
     snapshot.notifications?.restTimerNotificationEnabled ?? true,
+  );
+  const [restAlertCapability, setRestAlertCapability] = useState<RestAlertCapability | null>(() =>
+    isAndroid && !hasExactAlarmAccessBridge() ? 'best_effort' : null,
   );
   const [prNotificationEnabled, setPrNotificationEnabled] = useState(
     snapshot.notifications?.prNotificationEnabled ?? true,
@@ -119,6 +164,14 @@ export default function SettingsScreen() {
   const defaultRestInputLabel =
     restTimerDisplayFormat === 'minutes_seconds' ? 'Descanso padrão (MM:SS)' : 'Descanso padrão (segundos)';
   const defaultRestInputPlaceholder = restTimerDisplayFormat === 'minutes_seconds' ? '01:30' : '90';
+  const restAlertCapabilityLabel =
+    restAlertCapability === 'exact'
+      ? 'Alertas pontuais liberados'
+      : restAlertCapability === 'best_effort'
+        ? 'Alertas podem atrasar'
+        : restAlertCapability === 'blocked'
+          ? 'Notificações bloqueadas'
+          : 'Verificando alertas...';
 
   const handleRestTimerDisplayFormatSelect = (nextFormat: RestTimerDisplayFormat) => {
     if (nextFormat === restTimerDisplayFormat) {
@@ -144,10 +197,56 @@ export default function SettingsScreen() {
     setOverlayPermissionGranted(granted);
   }, [isAndroid]);
 
+  const refreshRestAlertCapability = useCallback(async () => {
+    if (!isAndroid) {
+      setRestAlertCapability(null);
+      return;
+    }
+
+    if (!hasExactAlarmAccessBridge()) {
+      return;
+    }
+
+    try {
+      setRestAlertCapability(await getRestAlertCapability());
+    } catch {
+      setRestAlertCapability('best_effort');
+    }
+  }, [isAndroid]);
+
+  const handleRestAlertAccessPress = useCallback(async () => {
+    // Keep the database-backed permission coordinator lazy for screens that do not use alerts.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { presentRestAlertSetup } = require(
+      '@/src/modules/notifications/rest-alert-setup'
+    ) as typeof import('@/src/modules/notifications/rest-alert-setup');
+    await presentRestAlertSetup({
+      dialog,
+      force: true,
+      onRestTimerEnabled: () => {
+        setRestTimerNotificationEnabled(true);
+        refresh();
+      },
+      onConfigured: () => refreshRestAlertCapability(),
+    });
+  }, [dialog, refresh, refreshRestAlertCapability]);
+
+  const handleResetFeatureTours = useCallback(() => {
+    // Keep the database-backed tour state service lazy for isolated settings renders.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { resetFeatureTours } = require(
+      '@/src/modules/feature-tours/service'
+    ) as typeof import('@/src/modules/feature-tours/service');
+    resetFeatureTours();
+    setSaveMessage('Dicas guiadas reativadas.');
+    startTour(contextualSettingsTour);
+  }, [contextualSettingsTour, startTour]);
+
   useFocusEffect(
     useCallback(() => {
       refreshOverlayPermission();
-    }, [refreshOverlayPermission]),
+      refreshRestAlertCapability().catch(() => undefined);
+    }, [refreshOverlayPermission, refreshRestAlertCapability]),
   );
 
   useEffect(() => {
@@ -158,13 +257,14 @@ export default function SettingsScreen() {
     const appStateSubscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         refreshOverlayPermission();
+        refreshRestAlertCapability().catch(() => undefined);
       }
     });
 
     return () => {
       appStateSubscription.remove();
     };
-  }, [isAndroid, refreshOverlayPermission]);
+  }, [isAndroid, refreshOverlayPermission, refreshRestAlertCapability]);
 
   const hasPendingOverlayPermission = isAndroid && restOverlayEnabled && !overlayPermissionGranted;
   const shouldShowRestrictedSettingsHelp = hasPendingOverlayPermission && overlayPermissionFlowStarted;
@@ -272,6 +372,11 @@ export default function SettingsScreen() {
       scroll
       keyboardAware
       measuredFocusScreenName="settings"
+      onScroll={(event) => {
+        currentScrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+      }}
+      scrollEventThrottle={16}
+      scrollRef={settingsScrollRef}
       testID="screen-settings">
       <ScreenHeader
         eyebrow="Configurações"
@@ -294,29 +399,36 @@ export default function SettingsScreen() {
           onSelect={(value) => setExperienceLevel(value as typeof experienceLevel)}
         />
 
-        <Text style={styles.label}>Formato do descanso</Text>
-        <ChipRow
-          items={restTimerDisplayFormatOptions}
-          selected={restTimerDisplayFormat}
-          onSelect={(value) => handleRestTimerDisplayFormatSelect(value as RestTimerDisplayFormat)}
-          getTestID={(value) => `btn-settings-rest-format-${value === 'minutes_seconds' ? 'minutes-seconds' : value}`}
-        />
+        <FeatureTourTarget
+          id="tour-settings-rest-format"
+          ensureVisible={ensureSettingsTargetVisible}
+          testID="tour-target-settings-rest-format">
+          <View style={styles.tourTargetGroup}>
+            <Text style={styles.label}>Formato do descanso</Text>
+            <ChipRow
+              items={restTimerDisplayFormatOptions}
+              selected={restTimerDisplayFormat}
+              onSelect={(value) => handleRestTimerDisplayFormatSelect(value as RestTimerDisplayFormat)}
+              getTestID={(value) => `btn-settings-rest-format-${value === 'minutes_seconds' ? 'minutes-seconds' : value}`}
+            />
 
-        <View style={styles.restRow} testID="row-settings-default-rest">
-          <Text style={[styles.label, styles.restLabel]}>{defaultRestInputLabel}</Text>
-          <RestTimerInput
-            accessibilityLabel={defaultRestInputLabel}
-            keyboardType="number-pad"
-            measuredFocusId="settings-default-rest"
-            value={defaultRestSeconds}
-            onChangeText={(value) => setDefaultRestSeconds(normalizeRestTimerInput(value, restTimerDisplayFormat))}
-            onEndEditing={(event) => handleDefaultRestEndEditing(event.nativeEvent.text)}
-            placeholder={defaultRestInputPlaceholder}
-            placeholderTextColor={colors.textMuted}
-            style={styles.restInput}
-            testID="input-settings-default-rest-seconds"
-          />
-        </View>
+            <View style={styles.restRow} testID="row-settings-default-rest">
+              <Text style={[styles.label, styles.restLabel]}>{defaultRestInputLabel}</Text>
+              <RestTimerInput
+                accessibilityLabel={defaultRestInputLabel}
+                keyboardType="number-pad"
+                measuredFocusId="settings-default-rest"
+                value={defaultRestSeconds}
+                onChangeText={(value) => setDefaultRestSeconds(normalizeRestTimerInput(value, restTimerDisplayFormat))}
+                onEndEditing={(event) => handleDefaultRestEndEditing(event.nativeEvent.text)}
+                placeholder={defaultRestInputPlaceholder}
+                placeholderTextColor={colors.textMuted}
+                style={styles.restInput}
+                testID="input-settings-default-rest-seconds"
+              />
+            </View>
+          </View>
+        </FeatureTourTarget>
 
         <Text style={styles.label}>Unidades</Text>
         <ChipRow
@@ -402,7 +514,44 @@ export default function SettingsScreen() {
 
       <SectionTitle>Notificações</SectionTitle>
       <Card variant="muted">
-        <PreferenceRow label="Descanso automático" value={restTimerNotificationEnabled} onChange={setRestTimerNotificationEnabled} />
+        <FeatureTourTarget
+          id="tour-settings-rest-alerts"
+          ensureVisible={ensureSettingsTargetVisible}
+          testID="tour-target-settings-rest-alerts">
+        <View style={styles.tourTargetGroup}>
+          <PreferenceRow label="Descanso automático" value={restTimerNotificationEnabled} onChange={setRestTimerNotificationEnabled} />
+          {isAndroid ? (
+            <View style={styles.restAlertAccessCard} testID="card-settings-rest-alert-access">
+            <Text style={styles.restAlertAccessTitle}>{restAlertCapabilityLabel}</Text>
+            <Text style={styles.helperText}>
+              {restAlertCapability === 'exact'
+                ? 'O Android pode entregar o aviso no mesmo horário do fim do descanso.'
+                : restAlertCapability === 'blocked'
+                  ? 'Libere as notificações do Frogs nas configurações do aparelho para receber o aviso.'
+                  : 'Sem “Alarmes e lembretes”, o aviso continua funcionando, mas pode chegar depois do contador.'}
+            </Text>
+            {restAlertCapability !== 'exact' ? (
+              <SecondaryButton
+                label="Configurar alertas"
+                onPress={() => {
+                  handleRestAlertAccessPress().catch(() => undefined);
+                }}
+                testID="btn-settings-rest-alert-access"
+              />
+            ) : null}
+            {restAlertCapability === 'blocked' ? (
+              <SecondaryButton
+                label="Abrir configurações de notificações"
+                onPress={() => {
+                  openNotificationSettings().catch(() => undefined);
+                }}
+                testID="btn-settings-open-notification-settings"
+              />
+            ) : null}
+            </View>
+          ) : null}
+        </View>
+        </FeatureTourTarget>
         <PreferenceRow label="Recordes" value={prNotificationEnabled} onChange={setPrNotificationEnabled} />
         <PreferenceRow label="Lembretes" value={remindersEnabled} onChange={setRemindersEnabled} />
         <PreferenceRow label="Relatórios" value={reportsEnabled} onChange={setReportsEnabled} />
@@ -437,6 +586,18 @@ export default function SettingsScreen() {
             </Text>
           </>
         ) : null}
+      </Card>
+
+      <SectionTitle>Dicas guiadas</SectionTitle>
+      <Card variant="muted" testID="card-settings-feature-tours">
+        <Text style={styles.helperText}>
+          Reative os destaques contextuais para rever as principais funções em cada seção.
+        </Text>
+        <SecondaryButton
+          label="Reexibir dicas guiadas"
+          onPress={handleResetFeatureTours}
+          testID="btn-settings-reset-feature-tours"
+        />
       </Card>
 
       <SectionTitle>Atualizações</SectionTitle>
@@ -634,6 +795,9 @@ const PreferenceRow = ({
 );
 
 const styles = StyleSheet.create({
+  tourTargetGroup: {
+    gap: spacing.md,
+  },
   label: {
     fontFamily: typography.bodySemi,
     color: colors.text,
@@ -752,6 +916,20 @@ const styles = StyleSheet.create({
     fontFamily: typography.body,
     color: colors.text,
     fontSize: 15,
+  },
+  restAlertAccessCard: {
+    gap: spacing.sm,
+    marginVertical: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.panel,
+  },
+  restAlertAccessTitle: {
+    fontFamily: typography.bodySemi,
+    color: colors.text,
+    fontSize: 14,
   },
   overlayPermissionNotice: {
     gap: spacing.sm,

@@ -295,6 +295,8 @@ describe('ProgressScreen', () => {
       fireEvent.press(screen.getByTestId('modal-progress-measurement-date-picker-confirm'));
     });
     fireEvent.changeText(screen.getByTestId('input-progress-measurement-weight'), '82,5');
+    fireEvent.changeText(screen.getByTestId('input-progress-measurement-left-biceps'), '38,4');
+    fireEvent.changeText(screen.getByTestId('input-progress-measurement-right-biceps'), '39,1');
     fireEvent.changeText(screen.getByTestId('input-progress-measurement-note'), 'Ajuste do dia');
     fireEvent.press(screen.getByTestId('btn-progress-save-measurement'));
 
@@ -302,6 +304,8 @@ describe('ProgressScreen', () => {
       expect.objectContaining({
         recordedAt: '2026-04-28T12:00:00.000Z',
         weightKg: 82.5,
+        leftBicepsCm: 38.4,
+        rightBicepsCm: 39.1,
         note: 'Ajuste do dia',
       }),
     );
@@ -333,7 +337,8 @@ describe('ProgressScreen', () => {
           chestCm: 100,
           waistCm: 80,
           hipsCm: 95,
-          armCm: 38,
+          leftBicepsCm: 37.5,
+          rightBicepsCm: 38,
           thighCm: 59,
           note: 'Pós treino',
         },
@@ -341,6 +346,13 @@ describe('ProgressScreen', () => {
     });
 
     const screen = renderScreen(<ProgressScreen />);
+
+    expect(screen.getByText('Bíceps esq. / Bíceps dir.')).toBeTruthy();
+    expect(screen.getByText('37.5 / 38 cm')).toBeTruthy();
+    const renderedHistory = JSON.stringify(screen.toJSON());
+    expect(renderedHistory.indexOf('Bíceps esq. / Bíceps dir.')).toBeLessThan(
+      renderedHistory.indexOf('Pós treino'),
+    );
 
     fireEvent.press(screen.getByText('Editar'));
     expect(router.push).toHaveBeenCalledWith({
@@ -366,6 +378,37 @@ describe('ProgressScreen', () => {
     expect(screen.queryByText('Medida removida.')).toBeNull();
 
     jest.useRealTimers();
+  });
+
+  it('renders a legacy right-only biceps measurement with an empty left side', () => {
+    (useLocalSearchParams as jest.Mock).mockReturnValue({ view: 'body' });
+    (getBodyProgressSnapshot as jest.Mock).mockReturnValue({
+      summary: {
+        latestWeightKg: null,
+        weightChangeKg: 0,
+        entries: 1,
+        averageWeeklyWorkouts: 0,
+      },
+      timeline: [
+        {
+          id: 'measurement-legacy-arm',
+          recordedAt: '2026-03-27T12:00:00.000Z',
+          weightKg: null,
+          chestCm: null,
+          waistCm: null,
+          hipsCm: null,
+          leftBicepsCm: null,
+          rightBicepsCm: 42,
+          thighCm: null,
+          note: null,
+        },
+      ],
+    });
+
+    const screen = renderScreen(<ProgressScreen />);
+
+    expect(screen.getByText('Bíceps esq. / Bíceps dir.')).toBeTruthy();
+    expect(screen.getByText('-- / 42 cm')).toBeTruthy();
   });
 
   it('navigates to reports and exercise detail from overview and exercises', () => {
@@ -566,7 +609,8 @@ describe('ProgressScreen', () => {
     fireEvent.changeText(screen.getByTestId('input-progress-measurement-chest'), '101');
     fireEvent.changeText(screen.getByTestId('input-progress-measurement-waist'), '81');
     fireEvent.changeText(screen.getByTestId('input-progress-measurement-hips'), '96');
-    fireEvent.changeText(screen.getByTestId('input-progress-measurement-arm'), '39');
+    fireEvent.changeText(screen.getByTestId('input-progress-measurement-left-biceps'), '38,5');
+    fireEvent.changeText(screen.getByTestId('input-progress-measurement-right-biceps'), '39');
     fireEvent.changeText(screen.getByTestId('input-progress-measurement-thigh'), '60');
     fireEvent.changeText(screen.getByTestId('input-progress-measurement-note'), 'Anotação');
     fireEvent.press(screen.getByTestId('btn-progress-clear-measurement'));
@@ -575,6 +619,8 @@ describe('ProgressScreen', () => {
     expect(screen.getAllByText('--').length).toBeGreaterThan(0);
     expect(screen.getByText(getTodayMeasurementDateValue())).toBeTruthy();
     expect(screen.getByTestId('input-progress-measurement-weight').props.value).toBe('');
+    expect(screen.getByTestId('input-progress-measurement-left-biceps').props.value).toBe('');
+    expect(screen.getByTestId('input-progress-measurement-right-biceps').props.value).toBe('');
     expect(screen.getByTestId('input-progress-measurement-note').props.value).toBe('');
   });
 
@@ -623,7 +669,8 @@ describe('ProgressScreen', () => {
           chestCm: null,
           waistCm: null,
           hipsCm: null,
-          armCm: null,
+          leftBicepsCm: null,
+          rightBicepsCm: null,
           thighCm: null,
           note: null,
         },
@@ -642,7 +689,8 @@ describe('ProgressScreen', () => {
         chestCm: null,
         waistCm: null,
         hipsCm: null,
-        armCm: null,
+        leftBicepsCm: null,
+        rightBicepsCm: null,
         thighCm: null,
         note: null,
       }),

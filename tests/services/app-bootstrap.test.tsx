@@ -8,6 +8,12 @@ jest.mock('@/src/modules/identity/service', () => ({
 jest.mock('@/src/modules/notifications/service', () => ({
   cancelScheduledNotification: jest.fn(async () => undefined),
   initializeLocalNotifications: jest.fn(async () => undefined),
+  reconcilePresentedRestNotifications: jest.fn(async () => ({
+    foundCount: 0,
+    keptCount: 0,
+    dismissedCount: 0,
+    failedCount: 0,
+  })),
   registerNotificationResponseListener: jest.fn(() => jest.fn()),
   syncWorkoutReminderNotifications: jest.fn(async () => 0),
 }));
@@ -32,6 +38,7 @@ import { syncAutoBackupSnapshotIfEnabled } from '@/src/modules/data-transfer/ser
 import {
   cancelScheduledNotification,
   initializeLocalNotifications,
+  reconcilePresentedRestNotifications,
   registerNotificationResponseListener,
   syncWorkoutReminderNotifications,
 } from '@/src/modules/notifications/service';
@@ -84,6 +91,12 @@ describe('AppBootstrapProvider', () => {
       },
     });
     (initializeLocalNotifications as jest.Mock).mockResolvedValue(undefined);
+    (reconcilePresentedRestNotifications as jest.Mock).mockResolvedValue({
+      foundCount: 0,
+      keptCount: 0,
+      dismissedCount: 0,
+      failedCount: 0,
+    });
     (syncWorkoutReminderNotifications as jest.Mock).mockResolvedValue(0);
     (syncAutoBackupSnapshotIfEnabled as jest.Mock).mockResolvedValue({
       enabled: true,
@@ -109,6 +122,7 @@ describe('AppBootstrapProvider', () => {
     expect(screen.getByTestId('bootstrap-rest-format').props.children).toBe('minutes_seconds');
     expect(bootstrapIdentity).toHaveBeenCalledTimes(1);
     expect(initializeLocalNotifications).toHaveBeenCalledTimes(1);
+    expect(reconcilePresentedRestNotifications).toHaveBeenCalledTimes(1);
     expect(syncWorkoutReminderNotifications).toHaveBeenCalledTimes(1);
     expect(registerNotificationResponseListener).toHaveBeenCalledTimes(1);
     expect(recordDiagnosticEvent).toHaveBeenCalledWith({
@@ -159,6 +173,21 @@ describe('AppBootstrapProvider', () => {
     appStateListener?.('background');
 
     await waitFor(() => expect(syncAutoBackupSnapshotIfEnabled).toHaveBeenCalledTimes(1));
+  });
+
+  it('reconciles presented rest alerts whenever the app returns to foreground', async () => {
+    const screen = renderScreen(
+      <AppBootstrapProvider>
+        <Consumer />
+      </AppBootstrapProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('bootstrap-ready').props.children).toBe('true'));
+    (reconcilePresentedRestNotifications as jest.Mock).mockClear();
+
+    appStateListener?.('active');
+
+    await waitFor(() => expect(reconcilePresentedRestNotifications).toHaveBeenCalledTimes(1));
   });
 
   it('records background auto-backup failures without changing lifecycle behavior', async () => {

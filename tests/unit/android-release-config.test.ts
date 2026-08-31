@@ -80,6 +80,16 @@ describe('Android release config', () => {
     expect(overlayManager).toContain('Encerrado, toque para voltar');
   });
 
+  it('clamps the native rest overlay into the current window after a configuration change', () => {
+    const overlayManager = readRepoFile('android/app/src/main/java/com/frogworkouttracker/app/RestOverlayManager.kt');
+
+    expect(overlayManager).toContain('ComponentCallbacks');
+    expect(overlayManager).toContain('onConfigurationChanged');
+    expect(overlayManager).toContain('WindowMetrics');
+    expect(overlayManager).toContain('clampOverlayToVisibleBounds');
+    expect(overlayManager).toContain('WindowInsets.Type.systemBars()');
+  });
+
   it('keeps release runtime Commons IO above vulnerable Maven ranges', () => {
     const appBuildGradle = readRepoFile('android/app/build.gradle');
 

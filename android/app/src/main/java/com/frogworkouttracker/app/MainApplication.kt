@@ -25,6 +25,7 @@ class MainApplication : Application(), ReactApplication {
             PackageList(this).packages.apply {
               add(RestOverlayPackage())
               add(AppUpdatePackage())
+              add(FrogNotificationAccessPackage())
             }
 
           override fun getJSMainModuleName(): String = ".expo/.virtual-metro-entry"

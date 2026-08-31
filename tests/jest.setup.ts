@@ -249,9 +249,11 @@ jest.mock('@/src/shared/design/charts', () => {
 jest.mock('expo-notifications', () => {
   let permissionsGranted = true;
   let scheduledRequests: Array<{ identifier: string; content: any; trigger: any }> = [];
+  let presentedNotifications: Array<{ identifier: string; content: any; trigger: any; date: number }> = [];
   let nextNotificationId = 1;
   let responseListeners = new Set<any>();
   let shouldFailNextScheduledRead = false;
+  let shouldFailNextPresentedRead = false;
   let shouldFailNextDismiss = false;
   let dismissedNotificationIds: string[] = [];
   let failedScheduleWeekdays = new Set<number>();
@@ -259,23 +261,39 @@ jest.mock('expo-notifications', () => {
   const api = {
     AndroidImportance: {
       HIGH: 'high',
+      NONE: 'none',
+    },
+    AndroidNotificationPriority: {
+      MAX: 'max',
     },
     SchedulableTriggerInputTypes: {
       WEEKLY: 'weekly',
       TIME_INTERVAL: 'timeInterval',
+      DATE: 'date',
     },
     setNotificationHandler: jest.fn(),
     setNotificationChannelAsync: jest.fn(async () => undefined),
+    getNotificationChannelAsync: jest.fn(async () => null),
     getPermissionsAsync: jest.fn(async () => ({ granted: permissionsGranted })),
     requestPermissionsAsync: jest.fn(async () => ({ granted: permissionsGranted })),
-    scheduleNotificationAsync: jest.fn(async ({ content, trigger }) => {
+    scheduleNotificationAsync: jest.fn(async ({ identifier: requestedIdentifier, content, trigger }) => {
       if (failedScheduleWeekdays.has(trigger?.weekday)) {
         throw new Error(`Falha ao agendar ${trigger.weekday}`);
       }
 
-      const identifier = `notification-${nextNotificationId}`;
-      nextNotificationId += 1;
-      scheduledRequests.push({ identifier, content, trigger });
+      const identifier = requestedIdentifier ?? `notification-${nextNotificationId}`;
+      if (!requestedIdentifier) {
+        nextNotificationId += 1;
+      }
+      const request = { identifier, content, trigger };
+      const isImmediate = trigger === null || (trigger && !trigger.type && trigger.channelId);
+      if (isImmediate) {
+        presentedNotifications = presentedNotifications.filter((item) => item.identifier !== identifier);
+        presentedNotifications.push({ ...request, date: Date.now() });
+      } else {
+        scheduledRequests = scheduledRequests.filter((item) => item.identifier !== identifier);
+        scheduledRequests.push(request);
+      }
       return identifier;
     }),
     cancelScheduledNotificationAsync: jest.fn(async (identifier: string) => {
@@ -288,7 +306,7 @@ jest.mock('expo-notifications', () => {
       }
 
       dismissedNotificationIds.push(identifier);
-      scheduledRequests = scheduledRequests.filter((request) => request.identifier !== identifier);
+      presentedNotifications = presentedNotifications.filter((notification) => notification.identifier !== identifier);
     }),
     cancelAllScheduledNotificationsAsync: jest.fn(async () => {
       scheduledRequests = [];
@@ -305,6 +323,21 @@ jest.mock('expo-notifications', () => {
         trigger: request.trigger,
       }));
     }),
+    getPresentedNotificationsAsync: jest.fn(async () => {
+      if (shouldFailNextPresentedRead) {
+        shouldFailNextPresentedRead = false;
+        throw new Error('Painel nativo indisponível');
+      }
+
+      return presentedNotifications.map((notification) => ({
+        date: notification.date,
+        request: {
+          identifier: notification.identifier,
+          content: notification.content,
+          trigger: notification.trigger,
+        },
+      }));
+    }),
     addNotificationResponseReceivedListener: jest.fn((listener) => {
       responseListeners.add(listener);
       return {
@@ -316,9 +349,11 @@ jest.mock('expo-notifications', () => {
     __resetMockNotifications: () => {
       permissionsGranted = true;
       scheduledRequests = [];
+      presentedNotifications = [];
       nextNotificationId = 1;
       responseListeners = new Set();
       shouldFailNextScheduledRead = false;
+      shouldFailNextPresentedRead = false;
       shouldFailNextDismiss = false;
       dismissedNotificationIds = [];
       failedScheduleWeekdays = new Set();
@@ -329,6 +364,9 @@ jest.mock('expo-notifications', () => {
     __failNextScheduledRead: () => {
       shouldFailNextScheduledRead = true;
     },
+    __failNextPresentedRead: () => {
+      shouldFailNextPresentedRead = true;
+    },
     __failScheduleForWeekdays: (weekdays: number[]) => {
       failedScheduleWeekdays = new Set(weekdays);
     },
@@ -336,6 +374,32 @@ jest.mock('expo-notifications', () => {
       shouldFailNextDismiss = true;
     },
     __getScheduledRequests: () => scheduledRequests,
+    __getPresentedNotifications: () =>
+      presentedNotifications.map((notification) => ({
+        date: notification.date,
+        request: {
+          identifier: notification.identifier,
+          content: notification.content,
+          trigger: notification.trigger,
+        },
+      })),
+    __setPresentedNotifications: (notifications: Array<{ identifier: string; date?: number; content: any; trigger: any }>) => {
+      presentedNotifications = notifications.map((notification) => ({
+        identifier: notification.identifier,
+        content: notification.content,
+        trigger: notification.trigger,
+        date: notification.date ?? Date.now(),
+      }));
+    },
+    __deliverScheduledNotification: (identifier: string, date = Date.now()) => {
+      const request = scheduledRequests.find((item) => item.identifier === identifier);
+      if (!request) {
+        return;
+      }
+      scheduledRequests = scheduledRequests.filter((item) => item.identifier !== identifier);
+      presentedNotifications = presentedNotifications.filter((item) => item.identifier !== identifier);
+      presentedNotifications.push({ ...request, date });
+    },
     __getDismissedNotificationIds: () => dismissedNotificationIds,
     __emitResponse: (target: unknown) => {
       responseListeners.forEach((listener) =>

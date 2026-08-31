@@ -3,6 +3,7 @@ import { StyleSheet } from 'react-native';
 
 import { SeriesNumberInput } from '@/src/modules/workouts/series-number-input';
 import { MeasuredFocusProvider } from '@/src/shared/design/measured-focus';
+import { colors } from '@/src/shared/design/tokens';
 import { clearDiagnosticLogs, getDiagnosticEvents } from '@/src/shared/diagnostics/service';
 import type { MeasuredFocusController } from '@/src/shared/utils/keyboard';
 import { act, fireEvent, renderScreen } from '@/tests/utils/render';
@@ -136,6 +137,121 @@ describe('SeriesNumberInput', () => {
     fireEvent.changeText(screen.getByTestId('input-series-weight-editor'), '72');
 
     expect(onChangeText).toHaveBeenCalledWith('72');
+  });
+
+  it('keeps the native editor placeholder-free before and after a controlled value is erased', () => {
+    const onChangeText = jest.fn();
+    const ControlledInput = ({ keyboardType }: { keyboardType: 'decimal-pad' | 'number-pad' }) => {
+      const [value, setValue] = React.useState('120.6');
+
+      return (
+        <SeriesNumberInput
+          accessibilityLabel="Kg da série 2"
+          onChangeText={(nextValue) => {
+            setValue(nextValue);
+            onChangeText(nextValue);
+          }}
+          keyboardType={keyboardType}
+          placeholder="-"
+          testID="input-series-weight"
+          value={value}
+        />
+      );
+    };
+    const decimalScreen = renderScreen(<ControlledInput keyboardType="decimal-pad" />);
+
+    fireEvent.press(decimalScreen.getByTestId('input-series-weight'));
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+
+    expect(decimalScreen.getByTestId('input-series-weight-editor').props.placeholder).toBe('');
+
+    fireEvent.changeText(decimalScreen.getByTestId('input-series-weight-editor'), '');
+
+    const emptyEditor = decimalScreen.getByTestId('input-series-weight-editor');
+
+    expect(onChangeText).toHaveBeenCalledWith('');
+    expect(emptyEditor.props.caretHidden).toBe(false);
+    expect(emptyEditor.props.placeholder).toBe('');
+    expect(emptyEditor.props.selectionColor).toBe(colors.primary);
+    expect(emptyEditor.props.cursorColor).toBe(colors.primary);
+    expect(decimalScreen.queryByTestId('input-series-weight-empty-caret')).toBeNull();
+
+    fireEvent.changeText(emptyEditor, '93.4');
+
+    expect(decimalScreen.getByTestId('input-series-weight-editor').props.caretHidden).toBe(false);
+    expect(decimalScreen.getByTestId('input-series-weight-editor').props.placeholder).toBe('');
+
+    const repsScreen = renderScreen(<ControlledInput keyboardType="number-pad" />);
+    fireEvent.press(repsScreen.getByTestId('input-series-weight'));
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+
+    expect(repsScreen.getByTestId('input-series-weight-editor').props.placeholder).toBe('');
+
+    fireEvent.changeText(repsScreen.getByTestId('input-series-weight-editor'), '');
+
+    expect(repsScreen.getByTestId('input-series-weight-editor').props.keyboardType).toBe('number-pad');
+    expect(repsScreen.getByTestId('input-series-weight-editor').props.caretHidden).toBe(false);
+    expect(repsScreen.getByTestId('input-series-weight-editor').props.placeholder).toBe('');
+    expect(repsScreen.queryByTestId('input-series-weight-empty-caret')).toBeNull();
+  });
+
+  it('returns an erased uncontrolled value to the centered dash after editing ends', () => {
+    const onEndEditing = jest.fn();
+    const screen = renderScreen(
+      <SeriesNumberInput
+        accessibilityLabel="Repetições da série 2"
+        defaultValue="10"
+        onEndEditing={onEndEditing}
+        placeholder="-"
+        testID="input-series-reps"
+      />,
+    );
+
+    fireEvent.press(screen.getByTestId('input-series-reps'));
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+
+    expect(screen.getByTestId('input-series-reps-editor').props.placeholder).toBe('');
+
+    fireEvent.changeText(screen.getByTestId('input-series-reps-editor'), '');
+
+    expect(screen.getByTestId('input-series-reps-editor').props.caretHidden).toBe(false);
+    expect(screen.getByTestId('input-series-reps-editor').props.placeholder).toBe('');
+    expect(screen.queryByTestId('input-series-reps-empty-caret')).toBeNull();
+
+    fireEvent(screen.getByTestId('input-series-reps-editor'), 'endEditing', {
+      nativeEvent: { text: '' },
+    });
+
+    expect(onEndEditing).toHaveBeenCalledWith(expect.objectContaining({ nativeEvent: { text: '' } }));
+    expect(screen.queryByTestId('input-series-reps-empty-caret')).toBeNull();
+    expect(screen.getByTestId('input-series-reps-display-value').props.children).toBe('-');
+  });
+
+  it('respects caller caret visibility and cursor color overrides', () => {
+    const screen = renderScreen(
+      <SeriesNumberInput
+        accessibilityLabel="Repetições da série 2"
+        caretHidden
+        cursorColor="#FF5F7C"
+        defaultValue=""
+        placeholder="-"
+        testID="input-series-reps"
+      />,
+    );
+
+    fireEvent.press(screen.getByTestId('input-series-reps'));
+    act(() => {
+      jest.runOnlyPendingTimers();
+    });
+
+    expect(screen.getByTestId('input-series-reps-editor').props.caretHidden).toBe(true);
+    expect(screen.getByTestId('input-series-reps-editor').props.cursorColor).toBe('#FF5F7C');
   });
 
   it('keeps the same outer box and removes TextInput layout chrome while editing', () => {

@@ -1,25 +1,64 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, AppStateStatus, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { useAppUpdateStatus } from '@/src/modules/app-update/service';
+import { homeFeatureTour } from '@/src/modules/feature-tours/definitions';
+import { revealFeatureTourTargetInScrollView } from '@/src/modules/feature-tours/target-reveal';
+import { useContextualFeatureTour } from '@/src/modules/feature-tours/use-contextual-feature-tour';
 import { getDashboardSnapshot } from '@/src/modules/progress/service';
+import { getOngoingWorkoutElapsedSeconds } from '@/src/modules/workouts/live-workout-clock';
 import { consumeHomeSuccessNotice } from '@/src/shared/config/home-success-notice';
 import { getPrMetricLabel, getWorkoutTitleLabel } from '@/src/shared/copy/labels';
 import { colors, radii, spacing, typography } from '@/src/shared/design/tokens';
+import { FeatureTourTarget } from '@/src/shared/design/feature-tour';
 import { AppScreen, Card, MetricTile, PrimaryButton, ScreenHeader, SecondaryButton, SectionTitle } from '@/src/shared/design/ui';
 import { routes } from '@/src/shared/navigation/routes';
 import { formatDuration } from '@/src/shared/utils/date';
 import { formatNumber, formatPrMetricValue } from '@/src/shared/utils/format';
 
 export default function HomeScreen() {
+  const { height: viewportHeight } = useWindowDimensions();
+  const homeScrollRef = useRef<ScrollView | null>(null);
+  const currentScrollOffsetRef = useRef(0);
+  const tourInitialScrollOffsetRef = useRef(0);
+  const ensureHomeTargetVisible = useCallback(
+    (target: View | null) => revealFeatureTourTargetInScrollView({
+      getCurrentOffset: () => currentScrollOffsetRef.current,
+      scrollView: homeScrollRef.current,
+      target,
+      viewportHeight,
+    }),
+    [viewportHeight],
+  );
+  const contextualHomeTour = useMemo(
+    () => ({
+      ...homeFeatureTour,
+      onStart: () => {
+        tourInitialScrollOffsetRef.current = currentScrollOffsetRef.current;
+      },
+      onExit: () => {
+        homeScrollRef.current?.scrollTo({
+          y: tourInitialScrollOffsetRef.current,
+          animated: false,
+        });
+      },
+    }),
+    [],
+  );
+  useContextualFeatureTour(contextualHomeTour);
   const [snapshot, setSnapshot] = useState(() => getDashboardSnapshot());
+  const [clockNowMs, setClockNowMs] = useState(() => Date.now());
   const [successNotice, setSuccessNotice] = useState('');
   const [dismissedUpdateVersionCode, setDismissedUpdateVersionCode] = useState<number | null>(null);
   const { state: appUpdateState, startUpdate, completeUpdate } = useAppUpdateStatus();
   const activeWorkout = snapshot.activeWorkout;
+  const activeWorkoutStartedAt = activeWorkout?.startedAt;
+  const activeWorkoutElapsedSeconds = activeWorkout
+    ? getOngoingWorkoutElapsedSeconds(activeWorkout.startedAt, clockNowMs, activeWorkout.durationSeconds)
+    : 0;
   const recentRecords = snapshot.recentRecords;
   const updateVersionCode =
     'availableVersionCode' in appUpdateState && typeof appUpdateState.availableVersionCode === 'number'
@@ -60,6 +99,29 @@ export default function HomeScreen() {
     }, []),
   );
 
+  useFocusEffect(
+    useCallback(() => {
+      setClockNowMs(Date.now());
+      if (!activeWorkoutStartedAt) {
+        return undefined;
+      }
+
+      const updateClock = () => setClockNowMs(Date.now());
+      const interval = setInterval(updateClock, 1000);
+      const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+        if (nextState === 'active') {
+          updateClock();
+          setSnapshot(getDashboardSnapshot());
+        }
+      });
+
+      return () => {
+        clearInterval(interval);
+        subscription.remove();
+      };
+    }, [activeWorkoutStartedAt]),
+  );
+
   useEffect(() => {
     if (!successNotice) {
       return undefined;
@@ -73,7 +135,14 @@ export default function HomeScreen() {
   }, [successNotice]);
 
   return (
-    <AppScreen scroll testID="screen-home">
+    <AppScreen
+      onScroll={(event) => {
+        currentScrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+      }}
+      scroll
+      scrollEventThrottle={16}
+      scrollRef={homeScrollRef}
+      testID="screen-home">
       <ScreenHeader
         eyebrow="Hoje"
         title="Sua central de treino"
@@ -142,6 +211,7 @@ export default function HomeScreen() {
         </Card>
       ) : null}
 
+      <FeatureTourTarget id="tour-home-next-action" ensureVisible={ensureHomeTargetVisible}>
       <Card style={styles.heroCard} variant="spotlight" testID="card-home-next-action">
         <Text style={styles.heroEyebrow}>{activeWorkout ? 'Sessão ativa' : 'Próxima ação'}</Text>
         <Text style={styles.heroTitle}>
@@ -149,7 +219,7 @@ export default function HomeScreen() {
         </Text>
         <Text style={styles.heroSubtitle}>
           {activeWorkout
-            ? `${getWorkoutTitleLabel(activeWorkout.title, activeWorkout.source)} aberto há ${formatDuration(activeWorkout.durationSeconds)}`
+            ? `${getWorkoutTitleLabel(activeWorkout.title, activeWorkout.source)} aberto há ${formatDuration(activeWorkoutElapsedSeconds)}`
             : 'Use um treino salvo ou comece um treino rápido com poucos toques.'}
         </Text>
         <View style={styles.row}>
@@ -190,6 +260,7 @@ export default function HomeScreen() {
           />
         </View>
       </Card>
+      </FeatureTourTarget>
 
       <View style={styles.grid}>
         <MetricTile label="Treinos concluídos" value={formatNumber(snapshot.totals.completedWorkouts)} />

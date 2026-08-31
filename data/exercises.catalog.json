@@ -261,7 +261,7 @@
   },
   {
     "slug": "reverse-lunge",
-    "name": "Afundo reverso",
+    "name": "Afundo inverso",
     "aliases": [
       "Reverse Lunge"
     ],
@@ -901,7 +901,8 @@
     "slug": "cable-kickback",
     "name": "Coice glúteo na polia",
     "aliases": [
-      "Cable Kickback"
+      "Cable Kickback",
+      "Glúteo na polia"
     ],
     "muscleGroup": "glutes",
     "secondaryMuscles": [
@@ -956,7 +957,7 @@
   },
   {
     "slug": "high-cable-fly",
-    "name": "Crucifixo alto em pé na polia",
+    "name": "Crucifixo inferior polia alta em pé",
     "aliases": [
       "High Cable Fly",
       "Cable Crossover High to Low"
@@ -971,7 +972,7 @@
   },
   {
     "slug": "low-cable-fly",
-    "name": "Crucifixo baixo em pé na polia",
+    "name": "Crucifixo alto polia baixa em pé",
     "aliases": [
       "Low Cable Fly",
       "Cable Crossover Low to High"
@@ -2283,7 +2284,9 @@
     "slug": "lat-pulldown",
     "name": "Puxada alta",
     "aliases": [
-      "Lat Pulldown"
+      "Lat Pulldown",
+      "Puxada frontal",
+      "Pulley frente"
     ],
     "muscleGroup": "back",
     "secondaryMuscles": [
@@ -2895,7 +2898,8 @@
     "slug": "incline-dumbbell-curl",
     "name": "Rosca inclinada banco com halteres",
     "aliases": [
-      "Incline Dumbbell Curl"
+      "Incline Dumbbell Curl",
+      "Rosca 45°"
     ],
     "muscleGroup": "biceps",
     "secondaryMuscles": [
@@ -3601,7 +3605,8 @@
     "slug": "cable-pushdown",
     "name": "Tríceps barra na polia",
     "aliases": [
-      "Cable Pushdown"
+      "Cable Pushdown",
+      "Tríceps pulley"
     ],
     "muscleGroup": "triceps",
     "secondaryMuscles": [
@@ -4303,5 +4308,173 @@
     "equipment": "dumbbell",
     "modality": "strength",
     "instructions": "Eleve os cotovelos com controle, mantenha os halteres próximos ao corpo e evite usar impulso."
+  },
+  {
+    "slug": "push-up",
+    "name": "Flexão de braço",
+    "aliases": [
+      "Push-Up",
+      "Traditional Push-Up",
+      "Flexão tradicional"
+    ],
+    "muscleGroup": "chest",
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "equipment": "bodyweight",
+    "modality": "bodyweight",
+    "instructions": "Mantenha o corpo alinhado, desça com controle e empurre o chão sem perder a estabilidade do tronco."
+  },
+  {
+    "slug": "dumbbell-shrug",
+    "name": "Encolhimento com halteres",
+    "aliases": [
+      "Dumbbell Shrug",
+      "Encolhimento de ombros com halteres"
+    ],
+    "muscleGroup": "shoulders",
+    "secondaryMuscles": [
+      "back",
+      "forearms"
+    ],
+    "equipment": "dumbbell",
+    "modality": "strength",
+    "instructions": "Mantenha braços estendidos e tronco estável, eleve as escápulas verticalmente e desça sem girar os ombros."
+  },
+  {
+    "slug": "floor-crunch",
+    "name": "Abdominal supra no solo",
+    "aliases": [
+      "Floor Crunch",
+      "Crunch",
+      "Abdominal supra curto",
+      "Abdominal curto"
+    ],
+    "muscleGroup": "core",
+    "secondaryMuscles": [],
+    "equipment": "bodyweight",
+    "modality": "strength",
+    "instructions": "Mantenha a lombar apoiada, flexione o tronco pelo abdômen sem puxar o pescoço e retorne com controle."
+  },
+  {
+    "slug": "vertical-leg-press",
+    "name": "Leg press vertical",
+    "aliases": [
+      "Vertical Leg Press",
+      "90-Degree Leg Press",
+      "Leg press 90°"
+    ],
+    "muscleGroup": "quads",
+    "secondaryMuscles": [
+      "glutes"
+    ],
+    "equipment": "machine",
+    "modality": "strength",
+    "instructions": "Mantenha quadril e lombar apoiados, alinhe joelhos e pés e controle a amplitude sem travar os joelhos."
+  },
+  {
+    "slug": "smith-machine-hip-thrust",
+    "name": "Elevação pélvica no smith",
+    "aliases": [
+      "Smith Machine Hip Thrust",
+      "Hip Thrust no Smith"
+    ],
+    "muscleGroup": "glutes",
+    "secondaryMuscles": [
+      "hamstrings"
+    ],
+    "equipment": "smith_machine",
+    "modality": "strength",
+    "instructions": "Apoie a parte alta das costas, estabilize a barra e estenda o quadril sem hiperestender a lombar."
+  },
+  {
+    "slug": "smith-machine-shoulder-press",
+    "name": "Desenvolvimento no smith",
+    "aliases": [
+      "Smith Machine Shoulder Press",
+      "Desenvolvimento de ombros no Smith"
+    ],
+    "muscleGroup": "shoulders",
+    "secondaryMuscles": [
+      "triceps"
+    ],
+    "equipment": "smith_machine",
+    "modality": "strength",
+    "instructions": "Ajuste banco e barra, mantenha antebraços alinhados e pressione com controle sem exagerar o arco lombar."
+  },
+  {
+    "slug": "single-leg-45-degree-leg-press",
+    "name": "Leg press 45 unilateral",
+    "aliases": [
+      "Single-Leg 45-Degree Leg Press",
+      "Single-Leg Leg Press",
+      "Leg press unilateral"
+    ],
+    "muscleGroup": "quads",
+    "secondaryMuscles": [
+      "glutes"
+    ],
+    "equipment": "machine",
+    "modality": "strength",
+    "instructions": "Mantenha quadril apoiado e joelho alinhado ao pé, empurre com controle e evite girar a pelve."
+  },
+  {
+    "slug": "abdominal-rower",
+    "name": "Abdominal remador",
+    "aliases": [
+      "Rower Sit-Up",
+      "Rower Crunch"
+    ],
+    "muscleGroup": "core",
+    "secondaryMuscles": [],
+    "equipment": "bodyweight",
+    "modality": "strength",
+    "instructions": "Parta deitado, aproxime tronco e joelhos sem impulso e retorne estendendo o corpo com controle."
+  },
+  {
+    "slug": "single-leg-glute-bridge",
+    "name": "Ponte de glúteos unilateral",
+    "aliases": [
+      "Single-Leg Glute Bridge",
+      "Elevação pélvica unilateral no chão"
+    ],
+    "muscleGroup": "glutes",
+    "secondaryMuscles": [
+      "hamstrings"
+    ],
+    "equipment": "bodyweight",
+    "modality": "strength",
+    "instructions": "Mantenha a pelve nivelada, pressione pelo pé apoiado e eleve o quadril sem girar o tronco."
+  },
+  {
+    "slug": "smith-machine-stiff-leg-deadlift",
+    "name": "Stiff no smith",
+    "aliases": [
+      "Smith Machine Stiff-Leg Deadlift",
+      "Stiff Smith"
+    ],
+    "muscleGroup": "hamstrings",
+    "secondaryMuscles": [
+      "glutes"
+    ],
+    "equipment": "smith_machine",
+    "modality": "strength",
+    "instructions": "Leve o quadril para trás, mantenha a coluna neutra e a barra próxima às pernas, controlando a descida."
+  },
+  {
+    "slug": "machine-pullover",
+    "name": "Pullover na máquina",
+    "aliases": [
+      "Machine Pullover",
+      "Pullover articulado"
+    ],
+    "muscleGroup": "back",
+    "secondaryMuscles": [
+      "chest"
+    ],
+    "equipment": "machine",
+    "modality": "strength",
+    "instructions": "Ajuste o banco, estabilize o tronco e conduza a alavanca em arco com os dorsais, sem usar impulso."
   }
 ]

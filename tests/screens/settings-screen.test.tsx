@@ -132,10 +132,12 @@ describe('SettingsScreen', () => {
     const profileCard = screen.getByTestId('card-settings-training-profile');
     const profileChildren = getDirectElementChildren(profileCard.props.children);
     expect(profileChildren[0].props.children).toBe('Nível');
-    expect(profileChildren[2].props.children).toBe('Formato do descanso');
-    expect(profileChildren[4].props.testID).toBe('row-settings-default-rest');
-    expect(profileChildren[5].props.children).toBe('Unidades');
+    expect(profileChildren[2].props.testID).toBe('tour-target-settings-rest-format');
+    expect(profileChildren[3].props.children).toBe('Unidades');
     expect(within(profileCard).getByText('Formato do descanso')).toBeTruthy();
+    const restFormatTourTarget = screen.getByTestId('tour-target-settings-rest-format');
+    expect(within(restFormatTourTarget).getByText('Formato do descanso')).toBeTruthy();
+    expect(within(restFormatTourTarget).getByTestId('input-settings-default-rest-seconds')).toBeTruthy();
     expect(within(screen.getByTestId('card-settings-live-experience')).queryByText('Formato do descanso')).toBeNull();
     expect(screen.queryAllByText('Formato do descanso')).toHaveLength(1);
     expect(screen.getByText('90s')).toBeTruthy();

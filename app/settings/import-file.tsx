@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 
-import { importExternalDataFile } from '@/src/modules/data-transfer/service';
+import { importExternalDataFile, inspectExternalDataFile } from '@/src/modules/data-transfer/service';
 import { setLibrarySuccessNotice } from '@/src/shared/config/library-success-notice';
 import { setProfileSuccessNotice } from '@/src/shared/config/profile-success-notice';
 import { useAppDialog } from '@/src/shared/design/app-dialog';
@@ -29,11 +29,6 @@ const getReviewReturnTo = (result: ImportJobResult) =>
     : result.sourceType === 'frog_backup_json'
       ? 'settingsData'
       : 'profile';
-
-const shouldConfirmBackupRestore = (fileName: string | null | undefined, uri: string | null | undefined) => {
-  const candidate = `${fileName ?? ''} ${uri ?? ''}`.toLowerCase();
-  return candidate.includes('backup') && candidate.includes('.json');
-};
 
 const formatSuccessNotice = (result: ImportJobResult) => {
   if (result.sourceType === 'frog_routine_json') {
@@ -88,7 +83,12 @@ export default function ImportFileScreen() {
       setHasError(false);
       setMessage('Importando arquivo...');
 
-      if (shouldConfirmBackupRestore(fileName, uri)) {
+      const inspection = await inspectExternalDataFile({ uri, fileName });
+      if (didCancel) {
+        return;
+      }
+
+      if (inspection.kind === 'frog_backup_json') {
         const confirmed = await dialogRef.current.confirm({
           title: 'Restaurar cópia de segurança',
           message:

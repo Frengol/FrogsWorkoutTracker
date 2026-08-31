@@ -17,6 +17,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { exportWorkoutCsv, pickAndImportWorkoutCsvData } from '@/src/modules/data-transfer/service';
+import { createProfileFeatureTour } from '@/src/modules/feature-tours/definitions';
+import { useContextualFeatureTour } from '@/src/modules/feature-tours/use-contextual-feature-tour';
 import { getHistoryMenuPosition } from '@/src/modules/profile/history-menu-position';
 import {
   deleteCompletedWorkoutHistory,
@@ -30,6 +32,8 @@ import { VOLUNTARY_CONTRIBUTION_URL } from '@/src/shared/config/voluntary-contri
 import { getWorkoutTitleLabel } from '@/src/shared/copy/labels';
 import { AppDatePickerModal } from '@/src/shared/design/app-date-picker';
 import { useAppDialog } from '@/src/shared/design/app-dialog';
+import { FeatureTourTarget } from '@/src/shared/design/feature-tour';
+import { responsiveDialogStyle } from '@/src/shared/design/responsive-layout';
 import { colors, radii, spacing, typography } from '@/src/shared/design/tokens';
 import { AppScreen, Card, EmptyState, Field, HeaderIconButton, PrimaryButton, ScreenHeader, SecondaryButton, SectionTitle } from '@/src/shared/design/ui';
 import { routes } from '@/src/shared/navigation/routes';
@@ -58,6 +62,8 @@ type CreateRoutineModalState = {
   workoutTitle: string;
   name: string;
 };
+
+type HistoryItem = ReturnType<typeof listCompletedWorkoutsHistory>[number];
 
 const formatDateKey = (date: Date) => {
   const year = date.getFullYear();
@@ -97,6 +103,9 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
   const historyMenuButtonRefs = useRef<Record<string, View | null>>({});
+  const historyListRef = useRef<FlatList<HistoryItem> | null>(null);
+  const currentScrollOffsetRef = useRef(0);
+  const tourInitialScrollOffsetRef = useRef(0);
   const [historyItems, setHistoryItems] = useState(() =>
     listCompletedWorkoutsHistory({
       limit: HISTORY_PAGE_SIZE,
@@ -118,6 +127,51 @@ export default function ProfileScreen() {
   const [isImportingWorkoutCsv, setIsImportingWorkoutCsv] = useState(false);
   const [historyImportFeedback, setHistoryImportFeedback] = useState('');
   const [profileSuccessNotice, setProfileSuccessNotice] = useState('');
+  const ensureProfileSettingsVisible = useCallback(
+    () =>
+      new Promise<void>((resolve) => {
+        historyListRef.current?.scrollToOffset({
+          offset: 0,
+          animated: false,
+        });
+        setTimeout(resolve, 0);
+      }),
+    [],
+  );
+  const ensureFirstHistoryVisible = useCallback(
+    () =>
+      new Promise<void>((resolve) => {
+        if (historyItems.length > 0) {
+          historyListRef.current?.scrollToIndex({
+            index: 0,
+            animated: false,
+            viewPosition: 0.18,
+          });
+        }
+        setTimeout(resolve, 0);
+      }),
+    [historyItems.length],
+  );
+  const contextualProfileTour = useMemo(
+    () => {
+      const definition = createProfileFeatureTour({ hasHistory: historyItems.length > 0 });
+
+      return {
+        ...definition,
+        onStart: () => {
+          tourInitialScrollOffsetRef.current = currentScrollOffsetRef.current;
+        },
+        onExit: () => {
+          historyListRef.current?.scrollToOffset({
+            offset: tourInitialScrollOffsetRef.current,
+            animated: false,
+          });
+        },
+      };
+    },
+    [historyItems.length],
+  );
+  useContextualFeatureTour(contextualProfileTour);
   const historyListBottomPadding = spacing.xxl + Math.max(insets.bottom, spacing.md) + 64;
   const createRoutineKeyboardHeight = useKeyboardHeight(createRoutineModal != null);
   const createRoutineKeyboardStyles = getKeyboardAwareBottomSheetStyles({
@@ -458,12 +512,16 @@ export default function ProfileScreen() {
           dados :)
         </Text>
         <View style={styles.buttonRow}>
-          <SecondaryButton
-            label="Configurações"
-            onPress={() => router.push(routes.settings())}
-            style={styles.flexButton}
-            testID="btn-profile-settings"
-          />
+          <FeatureTourTarget
+            id="tour-profile-settings"
+            ensureVisible={ensureProfileSettingsVisible}
+            style={styles.flexButton}>
+            <SecondaryButton
+              label="Configurações"
+              onPress={() => router.push(routes.settings())}
+              testID="btn-profile-settings"
+            />
+          </FeatureTourTarget>
           <PrimaryButton
             label="Privacidade e dados"
             onPress={() => router.push(routes.settingsData())}
@@ -610,13 +668,18 @@ export default function ProfileScreen() {
           )
         }
         ListHeaderComponent={header}
+        ref={historyListRef}
         onEndReached={handleLoadMore}
         onEndReachedThreshold={0.35}
         onScrollBeginDrag={() => setOpenHistoryMenu(null)}
-        renderItem={({ item }) => {
+        onScroll={(event) => {
+          currentScrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
+        renderItem={({ item, index }) => {
           const workoutTitle = getWorkoutTitleLabel(item.title, item.source);
 
-          return (
+          const historyCard = (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Abrir detalhes do treino ${workoutTitle}`}
@@ -628,6 +691,11 @@ export default function ProfileScreen() {
                     <Text numberOfLines={2} style={styles.historyTitle}>
                       {workoutTitle}
                     </Text>
+                    {index === 0 ? (
+                    <FeatureTourTarget
+                      id="tour-profile-first-history-menu"
+                      ensureVisible={ensureFirstHistoryVisible}
+                      testID="tour-target-profile-first-history-menu">
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Abrir menu do treino ${workoutTitle}`}
@@ -639,6 +707,20 @@ export default function ProfileScreen() {
                       testID={`btn-profile-history-menu-${item.id}`}>
                       <Ionicons color={colors.textMuted} name="reorder-three-outline" size={18} />
                     </Pressable>
+                    </FeatureTourTarget>
+                    ) : (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Abrir menu do treino ${workoutTitle}`}
+                        onPress={(event) => handleOpenHistoryMenu(item.id, workoutTitle, item.source, event)}
+                        ref={(node) => {
+                          historyMenuButtonRefs.current[item.id] = node;
+                        }}
+                        style={styles.historyMenuButton}
+                        testID={`btn-profile-history-menu-${item.id}`}>
+                        <Ionicons color={colors.textMuted} name="reorder-three-outline" size={18} />
+                      </Pressable>
+                    )}
                   </View>
                   <View style={styles.historyMetaRow} testID={`row-profile-history-meta-${item.id}`}>
                     <Text style={styles.historyDate} testID={`txt-profile-history-date-${item.id}`}>
@@ -665,6 +747,15 @@ export default function ProfileScreen() {
               </Card>
             </Pressable>
           );
+
+          return index === 0 ? (
+            <FeatureTourTarget
+              id="tour-profile-first-history"
+              ensureVisible={ensureFirstHistoryVisible}
+              testID="tour-target-profile-first-history">
+              {historyCard}
+            </FeatureTourTarget>
+          ) : historyCard;
         }}
         showsVerticalScrollIndicator={false}
         testID="list-profile-history"
@@ -738,7 +829,7 @@ export default function ProfileScreen() {
           testID="backdrop-profile-history-create-routine">
           <Pressable
             onPress={() => undefined}
-            style={[styles.createRoutineModalCard, createRoutineKeyboardStyles.cardStyle]}
+            style={[styles.createRoutineModalCard, responsiveDialogStyle, createRoutineKeyboardStyles.cardStyle]}
             testID="card-profile-history-create-routine">
             <Text style={styles.createRoutineModalTitle}>Criar rotina</Text>
             <Field

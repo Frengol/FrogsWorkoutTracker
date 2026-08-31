@@ -1,8 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   discardImport,
@@ -12,14 +11,13 @@ import {
   updateImportedExercise,
 } from '@/src/modules/data-transfer/service';
 import { equipmentOptions, modalityOptions, muscleGroups } from '@/src/modules/exercises/constants';
-import { listExercises } from '@/src/modules/exercises/service';
+import { ExercisePickerModal } from '@/src/modules/exercises/exercise-picker-modal';
 import { getEquipmentLabel, getExerciseModalityLabel, getMuscleGroupLabel } from '@/src/shared/copy/labels';
 import { useAppDialog } from '@/src/shared/design/app-dialog';
 import { AppScreen, Card, Chip, Field, PrimaryButton, ScreenHeader, SecondaryButton, SectionTitle } from '@/src/shared/design/ui';
 import { colors, spacing, typography } from '@/src/shared/design/tokens';
 import { routes } from '@/src/shared/navigation/routes';
 import { CustomExerciseDraft, Equipment, ExerciseModality, ImportReview, ImportReviewGroup, MuscleGroup } from '@/src/shared/types/domain';
-import { getKeyboardAwareBottomSheetStyles, useKeyboardHeight } from '@/src/shared/utils/keyboard';
 
 const createDraftFromGroup = (group: ImportReviewGroup): CustomExerciseDraft => ({
   name: group.placeholderExercise?.name ?? group.importedName,
@@ -65,8 +63,6 @@ const getPendingReviewCountLabel = (count: number) =>
 export default function ImportReviewScreen() {
   const { importJobId, returnTo } = useLocalSearchParams<{ importJobId?: string; returnTo?: string }>();
   const dialog = useAppDialog();
-  const insets = useSafeAreaInsets();
-  const { height: viewportHeight } = useWindowDimensions();
   const [reviewState, setReviewState] = useState<{
     review: ImportReview | null;
     reviewGroupOrderKeys: string[];
@@ -83,14 +79,7 @@ export default function ImportReviewScreen() {
   const [reopenedGroupKeys, setReopenedGroupKeys] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, CustomExerciseDraft>>({});
   const [pickerGroupKey, setPickerGroupKey] = useState<string | null>(null);
-  const [exerciseSearch, setExerciseSearch] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
-  const keyboardHeight = useKeyboardHeight(Boolean(pickerGroupKey));
-  const pickerKeyboardStyles = getKeyboardAwareBottomSheetStyles({
-    keyboardHeight,
-    viewportHeight,
-    safeAreaBottom: insets.bottom,
-  });
 
   const setNextReview = (nextReview: ImportReview) => {
     setReviewState((current) => ({
@@ -104,21 +93,8 @@ export default function ImportReviewScreen() {
     [pickerGroupKey, review],
   );
   const importedPlaceholderExerciseIds = useMemo(
-    () => new Set(review?.groups.map((group) => group.placeholderExerciseId) ?? []),
+    () => review?.groups.map((group) => group.placeholderExerciseId) ?? [],
     [review],
-  );
-
-  const pickerResults = useMemo(
-    () => {
-      if (!pickerGroup) {
-        return [];
-      }
-
-      return listExercises({ search: exerciseSearch, limit: 20 }).filter(
-        (exercise) => !importedPlaceholderExerciseIds.has(exercise.id),
-      );
-    },
-    [exerciseSearch, importedPlaceholderExerciseIds, pickerGroup],
   );
   const autoMatchedCount = review?.groups.filter((group) => group.status === 'auto_matched').length ?? 0;
   const pendingReviewCount = review?.groups.filter((group) => group.status === 'pending').length ?? 0;
@@ -133,7 +109,6 @@ export default function ImportReviewScreen() {
 
   const closePicker = () => {
     setPickerGroupKey(null);
-    setExerciseSearch('');
   };
 
   const finishAndExit = () => {
@@ -502,38 +477,16 @@ export default function ImportReviewScreen() {
         {statusMessage ? <Text style={styles.statusText}>{statusMessage}</Text> : null}
       </Card>
 
-      <Modal animationType="slide" transparent visible={Boolean(pickerGroup)} onRequestClose={closePicker}>
-        <Pressable style={[styles.modalBackdrop, pickerKeyboardStyles.backdropStyle]} onPress={closePicker} testID="modal-import-review-picker-backdrop">
-          <Pressable style={[styles.modalCard, pickerKeyboardStyles.cardStyle]} onPress={() => undefined} testID="modal-import-review-exercise-picker">
-            <Text style={styles.modalTitle}>Substituir exercício</Text>
-            <Field
-              label="Buscar exercício"
-              value={exerciseSearch}
-              onChangeText={setExerciseSearch}
-              placeholder="Digite o nome do exercício"
-              measuredFocusDisabled
-              containerTestID="input-import-review-picker-search"
-            />
-            <ScrollView keyboardShouldPersistTaps="handled" style={styles.modalList} contentContainerStyle={styles.modalListContent}>
-              {pickerResults.map((exercise) => (
-                <Pressable
-                  key={exercise.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Selecionar ${exercise.name}`}
-                  onPress={() => handleReplace(exercise.id)}
-                  style={styles.modalListItem}
-                  testID={`item-import-review-picker-${exercise.id}`}>
-                  <Text style={styles.modalListTitle}>{exercise.name}</Text>
-                  <Text style={styles.modalListSubtitle}>
-                    {getMuscleGroupLabel(exercise.muscleGroup)} · {getEquipmentLabel(exercise.equipment)}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-            <PrimaryButton label="Fechar" onPress={closePicker} testID="btn-import-review-picker-close" />
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <ExercisePickerModal
+        backdropTestID="modal-import-review-picker-backdrop"
+        excludedExerciseIds={importedPlaceholderExerciseIds}
+        modalTestID="modal-import-review-exercise-picker"
+        onClose={closePicker}
+        onSelectExercise={(exercise) => handleReplace(exercise.id)}
+        testIDPrefix="import-review-picker"
+        title="Substituir exercício"
+        visible={Boolean(pickerGroup)}
+      />
     </AppScreen>
   );
 }
@@ -643,50 +596,5 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     color: colors.primary,
-  },
-  modalBackdrop: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(2, 8, 15, 0.72)',
-    padding: spacing.lg,
-  },
-  modalCard: {
-    maxHeight: '82%',
-    gap: spacing.md,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    padding: spacing.lg,
-  },
-  modalTitle: {
-    fontFamily: typography.heading,
-    fontSize: 20,
-    color: colors.text,
-  },
-  modalList: {
-    flexShrink: 1,
-    maxHeight: 320,
-  },
-  modalListContent: {
-    gap: spacing.sm,
-  },
-  modalListItem: {
-    gap: spacing.xs,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surfaceAlt,
-    padding: spacing.md,
-  },
-  modalListTitle: {
-    fontFamily: typography.bodySemi,
-    fontSize: 15,
-    color: colors.text,
-  },
-  modalListSubtitle: {
-    fontFamily: typography.body,
-    fontSize: 12,
-    color: colors.textMuted,
   },
 });

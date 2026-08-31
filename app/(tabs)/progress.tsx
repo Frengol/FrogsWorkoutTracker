@@ -6,6 +6,8 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, Vi
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getIdentitySnapshot } from '@/src/modules/identity/service';
+import { progressFeatureTour } from '@/src/modules/feature-tours/definitions';
+import { useContextualFeatureTour } from '@/src/modules/feature-tours/use-contextual-feature-tour';
 import { formatMeasurementDateValue, formatMeasurementDateValueFromIso, parseMeasurementDateValue } from '@/src/modules/measurements/date';
 import {
   buildMeasurementSaveInput,
@@ -37,8 +39,10 @@ import {
 } from '@/src/shared/copy/labels';
 import { AppDatePickerModal } from '@/src/shared/design/app-date-picker';
 import { useAppDialog } from '@/src/shared/design/app-dialog';
+import { FeatureTourTarget } from '@/src/shared/design/feature-tour';
 import { LineTrendChart } from '@/src/shared/design/charts';
 import { MonthYearPickerModal } from '@/src/shared/design/month-year-picker-modal';
+import { responsiveSheetStyle } from '@/src/shared/design/responsive-layout';
 import { colors, radii, spacing, typography } from '@/src/shared/design/tokens';
 import {
   AppScreen,
@@ -111,6 +115,7 @@ const getDisplayRecordEntries = (exercise: ExerciseAnalyticsSnapshot) => {
 };
 
 export default function ProgressScreen() {
+  useContextualFeatureTour(progressFeatureTour);
   const dialog = useAppDialog();
   const insets = useSafeAreaInsets();
   const { height: viewportHeight } = useWindowDimensions();
@@ -281,7 +286,7 @@ export default function ProgressScreen() {
         subtitle="Acompanhe treinos, volume, músculos e medidas do corpo com clareza."
       />
 
-      <View style={styles.chipRow}>
+      <FeatureTourTarget id="tour-progress-views" style={styles.chipRow}>
         {views.map((item) => (
           <Chip
             key={item}
@@ -295,9 +300,9 @@ export default function ProgressScreen() {
             testID={`btn-progress-view-${item}`}
           />
         ))}
-      </View>
+      </FeatureTourTarget>
 
-      <View style={styles.chipRow}>
+      <FeatureTourTarget id="tour-progress-periods" style={styles.chipRow}>
         {analyticsPeriods.map((item) => (
           <Chip
             key={item}
@@ -312,7 +317,7 @@ export default function ProgressScreen() {
             testID={`btn-progress-period-${item}`}
           />
         ))}
-      </View>
+      </FeatureTourTarget>
 
       {feedback ? (
         <Card>
@@ -605,6 +610,10 @@ export default function ProgressScreen() {
                 </View>
                 <InfoRow label="Peito / cintura" value={`${entry.chestCm ?? '--'} / ${entry.waistCm ?? '--'} cm`} />
                 <InfoRow label="Quadril / coxa" value={`${entry.hipsCm ?? '--'} / ${entry.thighCm ?? '--'} cm`} />
+                <InfoRow
+                  label="Bíceps esq. / Bíceps dir."
+                  value={`${entry.leftBicepsCm ?? '--'} / ${entry.rightBicepsCm ?? '--'} cm`}
+                />
                 {entry.note ? <Text style={styles.noteText}>{entry.note}</Text> : null}
                 <View style={styles.buttonRow}>
                   <SecondaryButton
@@ -636,7 +645,7 @@ export default function ProgressScreen() {
           onPress={closeExercisePicker}
           testID="modal-progress-exercise-picker-backdrop">
           <Pressable
-            style={[styles.modalCard, exercisePickerKeyboardStyles.cardStyle]}
+            style={[styles.modalCard, responsiveSheetStyle, exercisePickerKeyboardStyles.cardStyle]}
             onPress={() => undefined}
             testID="modal-progress-exercise-picker">
             <Text style={styles.modalTitle}>Selecionar exercício</Text>

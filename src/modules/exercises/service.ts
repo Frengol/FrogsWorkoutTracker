@@ -68,6 +68,7 @@ const listExercisesInternal = ({
   muscleGroup = 'all',
   equipment = 'all',
   onlyCustom = false,
+  excludedExerciseIds = [],
   limit,
   offset = 0,
 }: {
@@ -75,6 +76,7 @@ const listExercisesInternal = ({
   muscleGroup?: MuscleGroup | 'all';
   equipment?: Equipment | 'all';
   onlyCustom?: boolean;
+  excludedExerciseIds?: readonly string[];
   limit?: number;
   offset?: number;
 }) => {
@@ -101,7 +103,10 @@ const listExercisesInternal = ({
     ...params,
   );
 
-  const exercises = rows.map(mapExerciseRow) as Exercise[];
+  const excludedExerciseIdSet = new Set(excludedExerciseIds.filter(Boolean));
+  const exercises = (rows.map(mapExerciseRow) as Exercise[]).filter(
+    (exercise) => !excludedExerciseIdSet.has(exercise.id),
+  );
   const filteredExercises = normalizedSearch
     ? exercises
         .map((exercise, index) => ({
@@ -129,6 +134,7 @@ export const listExercises = (options: {
   muscleGroup?: MuscleGroup | 'all';
   equipment?: Equipment | 'all';
   onlyCustom?: boolean;
+  excludedExerciseIds?: readonly string[];
   limit?: number;
   offset?: number;
 }) =>

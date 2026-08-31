@@ -217,7 +217,8 @@ export type BodyMeasurement = BaseEntity & {
   chestCm?: number | null;
   waistCm?: number | null;
   hipsCm?: number | null;
-  armCm?: number | null;
+  leftBicepsCm?: number | null;
+  rightBicepsCm?: number | null;
   thighCm?: number | null;
   note?: string | null;
 };
@@ -530,6 +531,10 @@ export type YearInReviewSnapshot = {
 };
 
 export type WorkoutCsvRow = {
+  frog_producer: 'frogs_workout_tracker';
+  frog_kind: 'frog_workouts';
+  frog_version: 1;
+  frog_exported_at: string;
   workout_id: string;
   workout_title: string;
   workout_started_at: string;
@@ -540,6 +545,8 @@ export type WorkoutCsvRow = {
   workout_note: string;
   workout_exercise_id: string;
   exercise_id: string;
+  exercise_slug: string;
+  exercise_is_custom: 0 | 1;
   exercise_name: string;
   exercise_sort_order: number;
   exercise_note: string;
@@ -565,18 +572,25 @@ export type WorkoutCsvRow = {
 };
 
 export type MeasurementCsvRow = {
+  frog_producer: 'frogs_workout_tracker';
+  frog_kind: 'frog_measurements';
+  frog_version: 1;
+  frog_exported_at: string;
   measurement_id: string;
   recorded_at: string;
   weight_kg: number | null;
   chest_cm: number | null;
   waist_cm: number | null;
   hips_cm: number | null;
-  arm_cm: number | null;
+  left_biceps_cm: number | null;
+  right_biceps_cm: number | null;
   thigh_cm: number | null;
   note: string | null;
 };
 
 export type BackupEnvelopeV1 = {
+  producer?: 'frogs_workout_tracker';
+  kind?: 'frog_backup';
   version: 1;
   exportedAt: string;
   deviceId: string;

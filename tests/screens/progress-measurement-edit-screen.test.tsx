@@ -21,7 +21,8 @@ describe('ProgressMeasurementEditScreen', () => {
       chestCm: 101,
       waistCm: 81,
       hipsCm: 96,
-      armCm: 39,
+      leftBicepsCm: 38.5,
+      rightBicepsCm: 39,
       thighCm: 60,
       note: 'Pós treino',
     });
@@ -32,6 +33,10 @@ describe('ProgressMeasurementEditScreen', () => {
 
     expect(screen.getByText('27/03/2026')).toBeTruthy();
     expect(screen.getByTestId('input-progress-measurement-weight').props.value).toBe('82.5');
+    expect(screen.getByText('Bíceps Esq. (cm)')).toBeTruthy();
+    expect(screen.getByText('Bíceps Dir. (cm)')).toBeTruthy();
+    expect(screen.getByTestId('input-progress-measurement-left-biceps').props.value).toBe('38.5');
+    expect(screen.getByTestId('input-progress-measurement-right-biceps').props.value).toBe('39');
 
     fireEvent.press(screen.getByTestId('input-progress-measurement-date'));
     act(() => {
@@ -48,12 +53,16 @@ describe('ProgressMeasurementEditScreen', () => {
     const screen = renderScreen(<ProgressMeasurementEditScreen />);
 
     fireEvent.changeText(screen.getByTestId('input-progress-measurement-weight'), '81,4');
+    fireEvent.changeText(screen.getByTestId('input-progress-measurement-left-biceps'), '38,7');
+    fireEvent.changeText(screen.getByTestId('input-progress-measurement-right-biceps'), '39,2');
     fireEvent.press(screen.getByTestId('btn-progress-save-measurement-edit'));
 
     expect(saveBodyMeasurement).toHaveBeenCalledWith(
       expect.objectContaining({
         recordedAt: '2026-03-27T12:00:00.000Z',
         weightKg: 81.4,
+        leftBicepsCm: 38.7,
+        rightBicepsCm: 39.2,
       }),
       'measurement-1',
     );

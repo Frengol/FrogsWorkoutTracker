@@ -1,11 +1,16 @@
 # Changelog
+## v0.1.9-beta - Catálogo revisado, filtro no seletor de exercícios e descanso com notificação exata.
 
-## v0.1.9-beta - Catálogo revisado e compatibilidade de dados
-
-- Catálogo padrão ampliado para 302 exercícios, com nomes e aliases revisados, nova Remada serrote articulada e importação segura de padrões por slug canônico; personalizados e identidades desconhecidas continuam sob revisão manual.
-- APK de diagnóstico agora exporta logs técnicos cronológicos de navegação, serviços, SQLite e erros, sem conteúdo pessoal, valores digitados ou dados de layout.
-- Treino ao vivo agora protege cada alteração com autosave recuperável, preserva correções feitas em séries já concluídas e recalcula os recordes a partir dos valores finais em uma transação atômica.
-- Restaurações aplicam preferências imediatamente, mantêm catálogo e referências sob rollback e carregam a revisão de exercícios em lote, com menos consultas e sem placeholders para padrões reconhecidos.
+- Novo tour contextual para usuários novos e atuais, com spotlight sobre as principais funções de cada seção e opção para concluir, não mostrar novamente ou reexibir as dicas pelas Configurações.
+- A célula `Anterior` agora mantém altura e alinhamento estáveis para valores longos, reduzindo a fonte em uma linha e compartilhando o mesmo componente entre o treino ao vivo e a edição do histórico.
+- Notificações de fim de descanso no Android agora usam o mesmo prazo absoluto do contador e um canal dedicado de alta importância usando “Alarmes e lembretes”.
+- Enquanto o Frogs está em segundo plano, o painel mantém no máximo os dois alertas de fim de descanso mais recentes. Ao reabrir ou reconhecer o descanso no app, esses alertas são dispensados. Recordes e lembretes não são removidos.
+- Catálogo padrão ampliado para 313 exercícios.
+- Treino ao vivo agora protege cada alteração com autosave recuperável, preserva correções feitas em séries já concluídas, mantém o cursor nativo centralizado e piscando ao apagar KG ou repetições, sem salto transitório, e recalcula os recordes a partir dos valores finais em uma transação atômica.
+- Restaurações aplicam preferências imediatamente, mantêm catálogo, referências e histórico derivado sob rollback e carregam a revisão de exercícios em lote, com menos consultas e sem placeholders para padrões reconhecidos; CSVs contraditórios são bloqueados antes de gravar séries no treino errado.
+- Seletores de exercícios do treino ao vivo, histórico e revisão de importação agora compartilham busca, filtro por grupo muscular primário e carregamento incremental.
+- Medidas corporais agora registram bíceps esquerdo e direito separadamente, exibem ambos no histórico e preservam o antigo valor de braço como bíceps direito em atualizações, backups e CSVs legados.
+- No Android, o Frogs agora se adapta a rotação, tablets, dobráveis e janelas redimensionadas, mantendo o conteúdo, FABs, seletores e overlay de descanso dentro de limites responsivos.
 
 ## v0.1.8-beta - Rotinas com tipos de série e descanso refinado
 

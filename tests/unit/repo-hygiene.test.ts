@@ -88,12 +88,19 @@ describe('repo hygiene', () => {
   it('stores Android auto backup opt-in state as a real local preference', () => {
     const databaseSource = readRepoFile('src/shared/db/database.ts');
 
-    expect(databaseSource).toContain('const SCHEMA_VERSION = 15');
+    expect(databaseSource).toContain('const SCHEMA_VERSION = 17');
     expect(databaseSource).toContain('auto_backup_enabled INTEGER NOT NULL DEFAULT 0');
     expect(databaseSource).toContain('auto_backup_last_exported_at TEXT');
     expect(databaseSource).toContain("rest_timer_display_format TEXT NOT NULL DEFAULT 'seconds'");
     expect(databaseSource).toContain('set_type_sequence_json TEXT');
     expect(databaseSource).not.toContain('exercise_demo_variant_preference');
+  });
+
+  it('persists versioned feature tour state and applies its v17 migration', () => {
+    const databaseSource = readRepoFile('src/shared/db/database.ts');
+
+    expect(databaseSource).toContain('feature_tour_state_json TEXT NOT NULL DEFAULT');
+    expect(databaseSource).toContain('migrateFeatureToursToV17(db)');
   });
 
   it('does not ship the rejected exercise video infrastructure', () => {
@@ -180,7 +187,8 @@ describe('repo hygiene', () => {
   it('exports Android release artifacts with the FrogsWorkoutTracker file name', () => {
     const buildGradle = readRepoFile('android/app/build.gradle');
 
-    expect(buildGradle).toContain('outputFileName = "FrogsWorkoutTracker.apk"');
+    expect(buildGradle).toContain('"FrogsWorkoutTracker.apk"');
+    expect(buildGradle).toContain('"FrogsWorkoutTracker-diagnostics.apk"');
     expect(buildGradle).toContain('FrogsWorkoutTracker.aab');
     expect(buildGradle).toContain('renameReleaseBundleArtifact');
   });
@@ -216,11 +224,14 @@ describe('repo hygiene', () => {
     const releaseAabScript = packageJson.scripts?.['android:aab:release'] ?? '';
 
     expect(diagnosticsScript).toContain('EXPO_PUBLIC_FROGS_DIAGNOSTICS=1');
+    expect(diagnosticsScript).toContain('verify-diagnostics-signing.cjs');
     expect(diagnosticsScript).toContain('rm -rf');
-    expect(diagnosticsScript).toContain('generated/assets/createBundleReleaseJsAndAssets');
-    expect(diagnosticsScript).toContain('outputs/apk/release');
+    expect(diagnosticsScript).toContain('generated/assets/createBundleDiagnosticsJsAndAssets');
+    expect(diagnosticsScript).toContain('outputs/apk/diagnostics');
     expect(diagnosticsScript).toContain('-PreactNativeArchitectures=arm64-v8a ');
     expect(diagnosticsScript).not.toContain('x86_64');
+    expect(diagnosticsScript).toContain('assembleDiagnostics');
+    expect(diagnosticsScript).not.toContain('assembleRelease');
     expect(releaseApkScript).not.toContain('EXPO_PUBLIC_FROGS_DIAGNOSTICS');
     expect(releaseAabScript).not.toContain('EXPO_PUBLIC_FROGS_DIAGNOSTICS');
   });
@@ -232,8 +243,8 @@ describe('repo hygiene', () => {
 
     expect(packageJson.scripts?.['android:apk:release']).toContain('generated/assets/createBundleReleaseJsAndAssets');
     expect(packageJson.scripts?.['android:apk:release']).toContain('outputs/apk/release');
-    expect(packageJson.scripts?.['android:apk:diagnostics']).toContain('generated/assets/createBundleReleaseJsAndAssets');
-    expect(packageJson.scripts?.['android:apk:diagnostics']).toContain('outputs/apk/release');
+    expect(packageJson.scripts?.['android:apk:diagnostics']).toContain('generated/assets/createBundleDiagnosticsJsAndAssets');
+    expect(packageJson.scripts?.['android:apk:diagnostics']).toContain('outputs/apk/diagnostics');
     expect(packageJson.scripts?.['android:aab:release']).toContain('generated/assets/createBundleReleaseJsAndAssets');
     expect(packageJson.scripts?.['android:aab:release']).toContain('outputs/bundle/release');
   });
@@ -293,8 +304,13 @@ describe('repo hygiene', () => {
     });
 
     expect(activePermissions).toEqual(
-      expect.arrayContaining(['android.permission.SYSTEM_ALERT_WINDOW', 'android.permission.VIBRATE']),
+      expect.arrayContaining([
+        'android.permission.SYSTEM_ALERT_WINDOW',
+        'android.permission.VIBRATE',
+        'android.permission.SCHEDULE_EXACT_ALARM',
+      ]),
     );
+    expect(activePermissions).not.toContain('android.permission.USE_EXACT_ALARM');
     expect(removedPermissions).toEqual(
       expect.arrayContaining([
         'android.permission.INTERNET',
@@ -347,12 +363,16 @@ describe('repo hygiene', () => {
 
   it('publishes a privacy policy that matches the local-first Play Store disclosure', () => {
     const privacyPolicy = readRepoFile('PRIVACY.md');
+    const playStoreCompliance = readRepoFile('docs/play-store-compliance.md');
 
-    expect(privacyPolicy).toContain('Atualizada em 21 de maio de 2026');
+    expect(privacyPolicy).toContain('Atualizada em 25 de agosto de 2026');
     expect(privacyPolicy).toContain('frogsworkout@gmail.com');
     expect(privacyPolicy).toContain('não exige conta');
     expect(privacyPolicy).toContain('não usa anúncios');
-    expect(privacyPolicy).toContain('não usa analytics');
+    expect(privacyPolicy).toContain('não usa analytics remoto');
+    expect(privacyPolicy).toContain('Alarmes e lembretes');
+    expect(privacyPolicy).toContain('sem ele, o aviso pode atrasar');
+    expect(privacyPolicy).toContain('configurações de notificações');
     expect(privacyPolicy).toContain('não vende dados');
     expect(privacyPolicy).toContain('Compartilhamento');
     expect(privacyPolicy).toContain('Retenção e exclusão');
@@ -370,6 +390,8 @@ describe('repo hygiene', () => {
     expect(privacyPolicy).toContain('overlay');
     expect(privacyPolicy).toContain('Google Play Store');
     expect(privacyPolicy).toContain('fluxo oficial de atualização');
+    expect(playStoreCompliance).toContain('android.permission.SCHEDULE_EXACT_ALARM');
+    expect(playStoreCompliance).toContain('android.permission.USE_EXACT_ALARM');
   });
 
   it('publishes a static GitHub Pages privacy page without scripts or external assets', () => {
@@ -380,7 +402,11 @@ describe('repo hygiene', () => {
     const privacyPage = readRepoFile('docs/privacy/index.html');
 
     expect(privacyPage).toContain('<title>Política de Privacidade | Frogs Workout Tracker</title>');
-    expect(privacyPage).toContain('Atualizada em 21 de maio de 2026');
+    expect(privacyPage).toContain('Atualizada em 25 de agosto de 2026');
+    expect(privacyPage).toContain('analytics remoto ou envio automático');
+    expect(privacyPage).toContain('Alarmes e lembretes');
+    expect(privacyPage).toContain('sem ele, o aviso pode atrasar');
+    expect(privacyPage).toContain('configurações de notificações');
     expect(privacyPage).toContain('frogsworkout@gmail.com');
     expect(privacyPage).toContain('não é um dispositivo médico');
     expect(privacyPage).toContain('inclui apenas dados essenciais');
@@ -399,6 +425,24 @@ describe('repo hygiene', () => {
   it('documents the public GitHub Pages privacy URL for Play Console setup', () => {
     expect(readRepoFile('README.md')).toContain(publicPrivacyPolicyUrl);
     expect(readRepoFile('docs/play-store-compliance.md')).toContain(publicPrivacyPolicyUrl);
+  });
+
+  it('keeps release documentation aligned with transient rest alerts and sanitized diagnostics', () => {
+    const changelog = readRepoFile('CHANGELOG.md');
+    const playStoreCompliance = readRepoFile('docs/play-store-compliance.md');
+
+    expect(changelog).toContain('filtro no seletor de exercícios');
+    expect(changelog).toContain('“Alarmes e lembretes”.');
+    expect(changelog).toContain('Ao reabrir ou reconhecer o descanso no app, esses alertas são dispensados.');
+    expect(changelog).toContain('Recordes e lembretes não são removidos.');
+    expect(playStoreCompliance).toContain('sanitized technical events');
+    expect(playStoreCompliance).toContain(
+      'typed values, workout content, exercise names, set values or body measurements',
+    );
+    expect(playStoreCompliance).toContain('The in-app link is present');
+    expect(playStoreCompliance).not.toContain('Cloudflare');
+    expect(playStoreCompliance).not.toContain('Play Integrity');
+    expect(playStoreCompliance).not.toContain('still needs its own app-surface change');
   });
 
   it('declares Android open-with handlers for valid CSV and JSON imports', () => {

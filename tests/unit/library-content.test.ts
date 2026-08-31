@@ -2,10 +2,10 @@ import { exerciseCatalog, workoutLibrary } from '@/src/shared/content/library-co
 
 describe('library content', () => {
   it('loads the exercise catalog in PT-BR with stable slugs', () => {
-    expect(exerciseCatalog).toHaveLength(302);
+    expect(exerciseCatalog).toHaveLength(313);
     expect(exerciseCatalog.every((entry) => entry.name.trim().length > 0)).toBe(true);
     expect(exerciseCatalog.every((entry) => entry.slug.trim().length > 0)).toBe(true);
-    expect(new Set(exerciseCatalog.map((entry) => entry.slug)).size).toBe(302);
+    expect(new Set(exerciseCatalog.map((entry) => entry.slug)).size).toBe(313);
     expect(exerciseCatalog.some((entry) => entry.slug.startsWith('custom-'))).toBe(false);
   });
 
@@ -169,5 +169,98 @@ describe('library content', () => {
       muscleGroup: 'adductors',
       secondaryMuscles: [],
     });
+  });
+
+  it('includes the approved Brazilian catalog additions with distinct identities', () => {
+    const exerciseBySlug = new Map(exerciseCatalog.map((entry) => [entry.slug, entry]));
+
+    expect(exerciseBySlug.get('push-up')).toMatchObject({
+      name: 'Flexão de braço',
+      muscleGroup: 'chest',
+      secondaryMuscles: ['triceps', 'shoulders'],
+      equipment: 'bodyweight',
+      modality: 'bodyweight',
+    });
+    expect(exerciseBySlug.get('dumbbell-shrug')).toMatchObject({
+      name: 'Encolhimento com halteres',
+      muscleGroup: 'shoulders',
+      secondaryMuscles: ['back', 'forearms'],
+      equipment: 'dumbbell',
+      modality: 'strength',
+    });
+    expect(exerciseBySlug.get('floor-crunch')).toMatchObject({
+      name: 'Abdominal supra no solo',
+      muscleGroup: 'core',
+      secondaryMuscles: [],
+      equipment: 'bodyweight',
+      modality: 'strength',
+    });
+    expect(exerciseBySlug.get('vertical-leg-press')).toMatchObject({
+      name: 'Leg press vertical',
+      muscleGroup: 'quads',
+      secondaryMuscles: ['glutes'],
+      equipment: 'machine',
+      modality: 'strength',
+    });
+    expect(exerciseBySlug.get('smith-machine-hip-thrust')).toMatchObject({
+      name: 'Elevação pélvica no smith',
+      muscleGroup: 'glutes',
+      secondaryMuscles: ['hamstrings'],
+      equipment: 'smith_machine',
+      modality: 'strength',
+    });
+    expect(exerciseBySlug.get('smith-machine-shoulder-press')).toMatchObject({
+      name: 'Desenvolvimento no smith',
+      muscleGroup: 'shoulders',
+      secondaryMuscles: ['triceps'],
+      equipment: 'smith_machine',
+      modality: 'strength',
+    });
+    expect(exerciseBySlug.get('single-leg-45-degree-leg-press')).toMatchObject({
+      name: 'Leg press 45 unilateral',
+      muscleGroup: 'quads',
+      secondaryMuscles: ['glutes'],
+      equipment: 'machine',
+      modality: 'strength',
+    });
+    expect(exerciseBySlug.get('abdominal-rower')).toMatchObject({
+      name: 'Abdominal remador',
+      muscleGroup: 'core',
+      secondaryMuscles: [],
+      equipment: 'bodyweight',
+      modality: 'strength',
+    });
+    expect(exerciseBySlug.get('single-leg-glute-bridge')).toMatchObject({
+      name: 'Ponte de glúteos unilateral',
+      muscleGroup: 'glutes',
+      secondaryMuscles: ['hamstrings'],
+      equipment: 'bodyweight',
+      modality: 'strength',
+    });
+    expect(exerciseBySlug.get('smith-machine-stiff-leg-deadlift')).toMatchObject({
+      name: 'Stiff no smith',
+      muscleGroup: 'hamstrings',
+      secondaryMuscles: ['glutes'],
+      equipment: 'smith_machine',
+      modality: 'strength',
+    });
+    expect(exerciseBySlug.get('machine-pullover')).toMatchObject({
+      name: 'Pullover na máquina',
+      muscleGroup: 'back',
+      secondaryMuscles: ['chest'],
+      equipment: 'machine',
+      modality: 'strength',
+    });
+  });
+
+  it('keeps Brazilian search aliases on their canonical exercises', () => {
+    const exerciseBySlug = new Map(exerciseCatalog.map((entry) => [entry.slug, entry]));
+
+    expect(exerciseBySlug.get('lat-pulldown')?.aliases).toEqual(
+      expect.arrayContaining(['Puxada frontal', 'Pulley frente']),
+    );
+    expect(exerciseBySlug.get('cable-pushdown')?.aliases).toContain('Tríceps pulley');
+    expect(exerciseBySlug.get('incline-dumbbell-curl')?.aliases).toContain('Rosca 45°');
+    expect(exerciseBySlug.get('cable-kickback')?.aliases).toContain('Glúteo na polia');
   });
 });

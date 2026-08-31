@@ -7,6 +7,7 @@ import {
   GestureResponderEvent,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   type ListRenderItem,
@@ -20,6 +21,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { exportRoutineJson, pickAndImportRoutineJson } from '@/src/modules/data-transfer/service';
 import { equipmentOptions, muscleGroups } from '@/src/modules/exercises/constants';
 import { deleteCustomExercise, listExercises } from '@/src/modules/exercises/service';
+import { createLibraryFeatureTour } from '@/src/modules/feature-tours/definitions';
+import { revealFeatureTourTargetInScrollView } from '@/src/modules/feature-tours/target-reveal';
+import { useContextualFeatureTour } from '@/src/modules/feature-tours/use-contextual-feature-tour';
 import { deleteRoutine, deleteRoutineFolder, duplicateRoutine, listRoutineFolders, listRoutines } from '@/src/modules/routines/service';
 import {
   getEquipmentLabel,
@@ -40,6 +44,7 @@ import {
   SecondaryButton,
 } from '@/src/shared/design/ui';
 import { useAppDialog } from '@/src/shared/design/app-dialog';
+import { FeatureTourTarget } from '@/src/shared/design/feature-tour';
 import { consumeLibrarySuccessNotice } from '@/src/shared/config/library-success-notice';
 import { routes } from '@/src/shared/navigation/routes';
 import { Equipment, Exercise, MuscleGroup } from '@/src/shared/types/domain';
@@ -63,11 +68,28 @@ type OpenRoutineMenuState = {
   anchorHeight: number;
 };
 
+type LibraryTourSnapshot = {
+  exerciseScrollY: number;
+  mode: LibraryMode;
+  routineScrollY: number;
+  search: string;
+  selectedFolder: string;
+};
+
+const waitForLibraryTourLayout = () => new Promise<void>((resolve) => {
+  requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+});
+
 export default function LibraryScreen() {
   const dialog = useAppDialog();
   const insets = useSafeAreaInsets();
   const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
   const routineMenuButtonRefs = useRef<Record<string, View | null>>({});
+  const routineScrollRef = useRef<ScrollView | null>(null);
+  const exerciseListRef = useRef<FlatList<Exercise> | null>(null);
+  const currentScrollOffsetRef = useRef(0);
+  const exerciseScrollOffsetRef = useRef(0);
+  const tourSnapshotRef = useRef<LibraryTourSnapshot | null>(null);
   const [mode, setMode] = useState<LibraryMode>('routines');
   const [search, setSearch] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<string>('all');
@@ -81,6 +103,71 @@ export default function LibraryScreen() {
   const [routineTransferFeedback, setRoutineTransferFeedback] = useState('');
   const [, refreshExercises] = useState(0);
   const [visibleExerciseCount, setVisibleExerciseCount] = useState(EXERCISE_PAGE_SIZE);
+  const modeRef = useRef(mode);
+  const searchRef = useRef(search);
+  const selectedFolderRef = useRef(selectedFolder);
+  modeRef.current = mode;
+  searchRef.current = search;
+  selectedFolderRef.current = selectedFolder;
+  const ensureLibraryTargetVisible = useCallback(
+    (target: View | null) => revealFeatureTourTargetInScrollView({
+      getCurrentOffset: () => currentScrollOffsetRef.current,
+      scrollView: routineScrollRef.current,
+      target,
+      viewportHeight,
+    }),
+    [viewportHeight],
+  );
+  const contextualLibraryTour = useMemo(
+    () => {
+      const definition = createLibraryFeatureTour({ hasRoutine: routines.length > 0 });
+
+      return {
+        ...definition,
+        onStart: async () => {
+          tourSnapshotRef.current = {
+            exerciseScrollY: exerciseScrollOffsetRef.current,
+            mode: modeRef.current,
+            routineScrollY: currentScrollOffsetRef.current,
+            search: searchRef.current,
+            selectedFolder: selectedFolderRef.current,
+          };
+          setOpenRoutineMenu(null);
+          setMode('routines');
+          setSearch('');
+          setSelectedFolder('all');
+          await waitForLibraryTourLayout();
+        },
+        onExit: async () => {
+          const snapshot = tourSnapshotRef.current;
+          tourSnapshotRef.current = null;
+          if (!snapshot) {
+            return;
+          }
+
+          setSearch(snapshot.search);
+          setSelectedFolder(snapshot.selectedFolder);
+          setMode(snapshot.mode);
+          currentScrollOffsetRef.current = snapshot.routineScrollY;
+          exerciseScrollOffsetRef.current = snapshot.exerciseScrollY;
+          await waitForLibraryTourLayout();
+          if (snapshot.mode === 'routines') {
+            routineScrollRef.current?.scrollTo({
+              y: snapshot.routineScrollY,
+              animated: false,
+            });
+          } else {
+            exerciseListRef.current?.scrollToOffset({
+              offset: snapshot.exerciseScrollY,
+              animated: false,
+            });
+          }
+        },
+      };
+    },
+    [routines.length],
+  );
+  useContextualFeatureTour(contextualLibraryTour);
 
   const reload = useCallback(() => {
     setOpenRoutineMenu(null);
@@ -324,6 +411,7 @@ export default function LibraryScreen() {
   const handleExerciseListScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      exerciseScrollOffsetRef.current = contentOffset.y;
       const distanceFromEnd = contentSize.height - (contentOffset.y + layoutMeasurement.height);
 
       if (distanceFromEnd <= 80) {
@@ -340,18 +428,30 @@ export default function LibraryScreen() {
         title="Treinos e exercícios"
         subtitle="Monte treinos salvos, explore o catálogo e crie exercícios personalizados sem sair do app."
         trailing={
-          <View style={styles.trailingActions}>
+          <FeatureTourTarget
+            id="tour-library-create-actions"
+            ensureVisible={ensureLibraryTargetVisible}
+            style={styles.trailingActions}
+            testID="tour-target-library-create-actions">
             <SecondaryButton label="Novo exercício" onPress={() => router.push(routes.exercises.custom())} />
             <PrimaryButton label="Novo treino" onPress={() => router.push(routes.routines.create())} />
-          </View>
+          </FeatureTourTarget>
         }
       />
 
-      <View style={styles.modeRow}>
+      <FeatureTourTarget
+        id="tour-library-modes"
+        ensureVisible={ensureLibraryTargetVisible}
+        style={styles.modeRow}
+        testID="tour-target-library-modes">
         <Chip label="Treinos" active={mode === 'routines'} onPress={() => setMode('routines')} testID="btn-library-mode-routines" />
         <Chip label="Exercícios" active={mode === 'exercises'} onPress={() => setMode('exercises')} testID="btn-library-mode-exercises" />
-      </View>
+      </FeatureTourTarget>
 
+      <FeatureTourTarget
+        id="tour-library-search"
+        ensureVisible={ensureLibraryTargetVisible}
+        testID="tour-target-library-search">
       <Field
         label="Busca rápida"
         testID="input-library-search"
@@ -359,6 +459,7 @@ export default function LibraryScreen() {
         onChangeText={setSearch}
         placeholder="Buscar treino ou exercício"
       />
+      </FeatureTourTarget>
 
       {routineTransferFeedback ? (
         <Card>
@@ -373,11 +474,15 @@ export default function LibraryScreen() {
       {commonHeader}
 
       <SectionTitle>Origem</SectionTitle>
-      <View style={styles.modeRow}>
+      <FeatureTourTarget
+        id="tour-library-filters"
+        ensureVisible={ensureLibraryTargetVisible}
+        style={styles.modeRow}
+        testID="tour-target-library-filters">
         <Chip label="Todos" active={exerciseSource === 'all'} onPress={() => setExerciseSource('all')} testID="btn-library-source-all" />
         <Chip label="Catálogo" active={exerciseSource === 'catalog'} onPress={() => setExerciseSource('catalog')} testID="btn-library-source-catalog" />
         <Chip label="Personalizados" active={exerciseSource === 'custom'} onPress={() => setExerciseSource('custom')} testID="btn-library-source-custom" />
-      </View>
+      </FeatureTourTarget>
 
       <SectionTitle>Filtro por músculo</SectionTitle>
       <View style={styles.modeRow}>
@@ -461,16 +566,30 @@ export default function LibraryScreen() {
             onEndReached={handleLoadMoreExercises}
             onEndReachedThreshold={0.35}
             onScroll={handleExerciseListScroll}
+            ref={exerciseListRef}
             scrollEventThrottle={16}
             testID="list-library-exercises"
           />
         </AppScreen>
       ) : (
-        <AppScreen scroll keyboardAware measuredFocusScreenName="library" testID="screen-library">
+        <AppScreen
+          scroll
+          keyboardAware
+          measuredFocusScreenName="library"
+          onScroll={(event) => {
+            currentScrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+          }}
+          scrollEventThrottle={16}
+          scrollRef={routineScrollRef}
+          testID="screen-library">
           {commonHeader}
           <>
             <SectionTitle>Pastas</SectionTitle>
-            <View style={styles.modeRow}>
+            <FeatureTourTarget
+              id="tour-library-filters"
+              ensureVisible={ensureLibraryTargetVisible}
+              style={styles.modeRow}
+              testID="tour-target-library-filters">
               <Chip label="Todas" active={selectedFolder === 'all'} onPress={() => setSelectedFolder('all')} testID="btn-library-folder-all" />
               {folders.map((folder) => (
                 <Chip
@@ -484,7 +603,7 @@ export default function LibraryScreen() {
                   testID={`btn-library-folder-${folder.name.toLowerCase().replace(/\s+/g, '-')}`}
                 />
               ))}
-            </View>
+            </FeatureTourTarget>
 
             <View style={styles.savedRoutinesHeader}>
               <SectionTitle>Treinos salvos</SectionTitle>
@@ -509,7 +628,7 @@ export default function LibraryScreen() {
               />
             ) : null}
 
-            {filteredRoutines.map((routine) => (
+            {filteredRoutines.map((routine, index) => (
               <Pressable
                 key={routine.id}
                 onPress={() => router.push(routes.routines.detail(routine.id))}
@@ -526,6 +645,11 @@ export default function LibraryScreen() {
                         {routine.exercises_count} exercícios · {getRoutineSourceLabel(routine.source)}
                       </Text>
                     </View>
+                    {index === 0 ? (
+                    <FeatureTourTarget
+                      id="tour-library-first-routine-menu"
+                      ensureVisible={ensureLibraryTargetVisible}
+                      testID="tour-target-library-first-routine-menu">
                     <Pressable
                       ref={(node) => {
                         routineMenuButtonRefs.current[routine.id] = node;
@@ -537,6 +661,20 @@ export default function LibraryScreen() {
                       testID={`btn-library-routine-menu-${routine.id}`}>
                       <Ionicons color={colors.textMuted} name="ellipsis-horizontal" size={20} />
                     </Pressable>
+                    </FeatureTourTarget>
+                    ) : (
+                      <Pressable
+                        ref={(node) => {
+                          routineMenuButtonRefs.current[routine.id] = node;
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Abrir opções do treino ${routine.name}`}
+                        onPress={(event) => handleOpenRoutineMenu(routine.id, routine.name, event)}
+                        style={({ pressed }) => [styles.routineMenuButton, pressed ? styles.routineMenuButtonPressed : null]}
+                        testID={`btn-library-routine-menu-${routine.id}`}>
+                        <Ionicons color={colors.textMuted} name="ellipsis-horizontal" size={20} />
+                      </Pressable>
+                    )}
                   </View>
                   <View style={styles.row}>
                     <SecondaryButton label="Abrir" onPress={() => router.push(routes.routines.detail(routine.id))} style={{ flex: 1 }} testID={`btn-library-open-routine-${routine.id}`} />

@@ -109,6 +109,14 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        diagnosticsSigning {
+            // Diagnostics must remain upgrade-compatible with the current local diagnostics APK.
+            // The verifier pins the public certificate before Gradle signs anything.
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
         release {
             if (hasReleaseSigning) {
                 storeFile file(findProperty('FROG_UPLOAD_STORE_FILE'))
@@ -137,10 +145,24 @@ android {
             def enablePngCrunchInRelease = findProperty('android.enablePngCrunchInReleaseBuilds') ?: 'true'
             crunchPngs enablePngCrunchInRelease.toBoolean()
         }
+        diagnostics {
+            initWith release
+            signingConfig signingConfigs.diagnosticsSigning
+            matchingFallbacks = ['release']
+        }
+    }
+    sourceSets {
+        diagnostics {
+            // React Native creates this bundle for a custom build type, but AGP does not
+            // automatically merge its generated asset directory for this variant.
+            assets.srcDir("$buildDir/generated/assets/createBundleDiagnosticsJsAndAssets")
+        }
     }
     applicationVariants.all { variant ->
         variant.outputs.all {
-            outputFileName = "FrogsWorkoutTracker.apk"
+            outputFileName = variant.buildType.name == 'diagnostics'
+                    ? "FrogsWorkoutTracker-diagnostics.apk"
+                    : "FrogsWorkoutTracker.apk"
         }
     }
     packagingOptions {
@@ -151,6 +173,14 @@ android {
     }
     androidResources {
         ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+}
+
+tasks.register("verifyDiagnosticsSigning") {
+    doLast {
+        exec {
+            commandLine "node", new File(rootDir.parentFile, "scripts/verify-diagnostics-signing.cjs").absolutePath
+        }
     }
 }
 
@@ -175,6 +205,15 @@ tasks.register("renameReleaseBundleArtifact") {
 }
 
 afterEvaluate {
+    tasks.named("preDiagnosticsBuild").configure {
+        dependsOn("verifyDiagnosticsSigning")
+    }
+    tasks.named("assembleDiagnostics").configure {
+        dependsOn("verifyDiagnosticsSigning")
+    }
+    tasks.named("mergeDiagnosticsAssets").configure {
+        dependsOn("createBundleDiagnosticsJsAndAssets")
+    }
     tasks.named("bundleRelease").configure {
         finalizedBy("renameReleaseBundleArtifact")
     }
@@ -204,6 +243,7 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation("com.google.android.play:app-update:2.1.0")
+    testImplementation("junit:junit:4.13.2")
     constraints {
         implementation("commons-io:commons-io:2.22.0") {
             because("Expo modules bring older Commons IO versions flagged by OSV.")
