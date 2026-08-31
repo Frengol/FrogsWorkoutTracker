@@ -1,8 +1,8 @@
 # Política de Privacidade
 
-Atualizada em 21 de maio de 2026.
+Atualizada em 25 de agosto de 2026.
 
-Esta Política de Privacidade descreve como o Frogs Workout Tracker lida com dados do usuário. O Frogs Workout Tracker é um aplicativo local-first para registrar treinos, rotinas e progresso físico. Ele não exige conta, não usa anúncios, não usa analytics, não vende dados e não envia dados automaticamente para servidores do desenvolvedor.
+Esta Política de Privacidade descreve como o Frogs Workout Tracker lida com dados do usuário. O Frogs Workout Tracker é um aplicativo local-first para registrar treinos, rotinas e progresso físico. Ele não exige conta, não usa anúncios, não usa analytics remoto, não vende dados e não envia dados automaticamente para servidores do desenvolvedor.
 
 Contato de privacidade: frogsworkout@gmail.com
 
@@ -35,7 +35,7 @@ O Frogs não usa esses dados para publicidade, rastreamento, perfilamento comerc
 ## Permissões
 
 - Câmera e galeria: usadas apenas quando você escolhe anexar foto ou vídeo a um treino.
-- Notificações: usadas para lembretes locais, descanso e avisos de recorde.
+- Notificações e alarmes: usados para lembretes locais, fim do descanso e avisos de recorde. No Android, o acesso opcional a “Alarmes e lembretes” ajuda a entregar o alerta no horário; sem ele, o aviso pode atrasar.
 - Overlay: usado de forma opcional para mostrar o contador de descanso sobre outros apps. Ele fica desligado por padrão e não coleta dados.
 - Vibração: usada para feedback local de notificações e descanso.
 
@@ -57,7 +57,7 @@ Você pode gerar arquivos locais de exportação, CSV, JSON e cópia de seguran�
 
 O backup automático do Android é opcional e depende do backup Android/Google configurado no aparelho. Nesse processo, o Frogs não tem acesso aos dados armazenados pelo backup Android/Google e não usa servidor próprio para esse recurso.
 
-Quando ativado, o backup automático inclui apenas dados essenciais para restaurar o uso do app: perfil, preferências, notificações locais, exercícios, rotinas, treinos, séries, medidas corporais, PRs/recordes e rascunho de treino em andamento. Ele não inclui fotos, vídeos, thumbnails nem metadados de mídia.
+Quando ativado, o backup automático inclui apenas dados essenciais para restaurar o uso do app: perfil, preferências, configurações de notificações, exercícios, rotinas, treinos, séries, medidas corporais, PRs/recordes e rascunho de treino em andamento. Ele não inclui fotos, vídeos, thumbnails nem metadados de mídia.
 
 A cópia de segurança manual continua disponível como arquivo JSON gerado na tela de privacidade e dados e segue o mesmo escopo essencial. Fotos e vídeos anexados aos treinos, logs internos, histórico de importação, filas técnicas de sincronização e caches analíticos regeneráveis ficam fora dos backups do Frogs.
 
