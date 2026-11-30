@@ -66,7 +66,9 @@ import {
   reorderWorkoutExercises,
   replaceWorkoutExerciseExercise,
   saveCompletedWorkoutHistoryEdit,
+  replaceRoutineFromWorkout,
   saveQuickWorkoutAsRoutine,
+  saveWorkoutAsRoutine,
   startEmptyWorkout,
   startRoutineWorkout,
   undoCompleteSetEntry,
@@ -912,6 +914,148 @@ describe('workouts service', () => {
       routineId: 'routine-1',
       changedExercisesCount: 1,
     });
+  });
+
+  it('saves any completed workout as a new routine, regardless of its source', () => {
+    mockWorkoutLiveModelQueries();
+
+    expect(saveWorkoutAsRoutine('workout-routine', '  Push B  ')).toBe('routine-1');
+
+    expect(saveRoutine).toHaveBeenCalledWith({
+      name: 'Push B',
+      description: '',
+      folderName: '',
+      exercises: [expect.objectContaining({ exerciseId: 'exercise-1', targetSets: 2, privateLink: '' })],
+    });
+    expect(writeAuditLog).toHaveBeenCalledWith('workout', 'workout-routine', 'saved_as_routine', {
+      routineId: 'routine-1',
+      name: 'Push B',
+    });
+
+    jest.clearAllMocks();
+    mockWorkoutLiveModelQueries({ workout: createWorkoutRow({ source: 'library', routine_id: null }) });
+
+    expect(saveWorkoutAsRoutine('workout-routine', 'Da biblioteca')).toBe('routine-1');
+    expect(saveRoutine).toHaveBeenCalledWith(expect.objectContaining({ name: 'Da biblioteca' }));
+  });
+
+  it('rejects empty names when saving a workout as a routine', () => {
+    mockWorkoutLiveModelQueries();
+
+    expect(() => saveWorkoutAsRoutine('workout-routine', '   ')).toThrow('Informe um nome para salvar o treino.');
+    expect(saveRoutine).not.toHaveBeenCalled();
+  });
+
+  it('keeps restricting the finish-summary quick save to quick workouts', () => {
+    mockWorkoutLiveModelQueries();
+
+    expect(() => saveQuickWorkoutAsRoutine('workout-routine', 'Push B')).toThrow(
+      'Só treinos rápidos podem ser salvos na Biblioteca.',
+    );
+    expect(saveRoutine).not.toHaveBeenCalled();
+  });
+
+  it('replaces the exercises of a chosen routine with the workout while preserving routine metadata', () => {
+    mockWorkoutLiveModelQueries({
+      workout: createWorkoutRow({ source: 'empty', routine_id: null, title: 'Treino rápido' }),
+      exercises: [createWorkoutExerciseRow({ note: 'Controle', rest_seconds: 120 })],
+    });
+    (getRoutineDetails as jest.Mock).mockReturnValue(
+      createRoutineDetails([createRoutineExercise({ exercise_id: 'exercise-9' })], {
+        id: 'routine-9',
+        name: 'Peito A',
+        description: null,
+        folder_name: null,
+      }),
+    );
+
+    expect(replaceRoutineFromWorkout('workout-routine', 'routine-9')).toBe('routine-1');
+
+    expect(getRoutineDetails).toHaveBeenCalledWith('routine-9');
+    expect(saveRoutine).toHaveBeenCalledWith(
+      {
+        name: 'Peito A',
+        description: '',
+        folderName: '',
+        exercises: [
+          expect.objectContaining({
+            exerciseId: 'exercise-1',
+            targetSets: 2,
+            restSeconds: 120,
+            note: 'Controle',
+            privateLink: '',
+          }),
+        ],
+      },
+      'routine-9',
+    );
+    expect(writeAuditLog).toHaveBeenCalledWith('workout', 'workout-routine', 'routine_replaced_from_workout', {
+      routineId: 'routine-1',
+      exercises: 1,
+    });
+  });
+
+  it('replaces a routine even when the workout has no structural changes', () => {
+    mockWorkoutLiveModelQueries();
+    (getRoutineDetails as jest.Mock).mockReturnValue(createRoutineDetails([createRoutineExercise({ target_sets: 2 })]));
+
+    expect(getRoutineUpdateSuggestionForWorkout('workout-routine')).toBeNull();
+    expect(replaceRoutineFromWorkout('workout-routine', 'routine-1')).toBe('routine-1');
+    expect(saveRoutine).toHaveBeenCalledWith(expect.objectContaining({ name: 'Push Day' }), 'routine-1');
+  });
+
+  it('keeps private links of routine exercises that stay in the routine when updating from a workout', () => {
+    const routineDetails = createRoutineDetails([
+      createRoutineExercise({ id: 're-1', exercise_id: 'exercise-1', private_link: 'https://video/supino-1' }),
+      createRoutineExercise({ id: 're-2', exercise_id: 'exercise-2', private_link: 'https://video/crucifixo' }),
+      createRoutineExercise({ id: 're-3', exercise_id: 'exercise-1', private_link: 'https://video/supino-2' }),
+    ]);
+    const workoutExercises = [
+      createWorkoutExerciseRow({ id: 'we-1', exercise_id: 'exercise-1', sort_order: 0 }),
+      createWorkoutExerciseRow({ id: 'we-2', exercise_id: 'exercise-3', sort_order: 1 }),
+      createWorkoutExerciseRow({ id: 'we-3', exercise_id: 'exercise-1', sort_order: 2 }),
+    ];
+    const setsByWorkoutExerciseId = {
+      'we-1': [createSetRow({ id: 'set-1', workout_exercise_id: 'we-1' })],
+      'we-2': [createSetRow({ id: 'set-2', workout_exercise_id: 'we-2' })],
+      'we-3': [createSetRow({ id: 'set-3', workout_exercise_id: 'we-3' })],
+    };
+    const expectedLinks = ['https://video/supino-1', '', 'https://video/supino-2'];
+
+    mockWorkoutLiveModelQueries({ exercises: workoutExercises, setsByWorkoutExerciseId });
+    (getRoutineDetails as jest.Mock).mockReturnValue(routineDetails);
+
+    replaceRoutineFromWorkout('workout-routine', 'routine-1');
+
+    const replacedInput = (saveRoutine as jest.Mock).mock.calls[0][0];
+    expect(replacedInput.exercises.map((exercise: { privateLink: string }) => exercise.privateLink)).toEqual(expectedLinks);
+
+    jest.clearAllMocks();
+    mockWorkoutLiveModelQueries({ exercises: workoutExercises, setsByWorkoutExerciseId });
+    (getRoutineDetails as jest.Mock).mockReturnValue(routineDetails);
+
+    expect(updateRoutineFromWorkout('workout-routine')).toBe('routine-1');
+
+    const updatedInput = (saveRoutine as jest.Mock).mock.calls[0][0];
+    expect(updatedInput.exercises.map((exercise: { privateLink: string }) => exercise.privateLink)).toEqual(expectedLinks);
+  });
+
+  it('does not replace a routine when the workout, the routine or the workout exercises are missing', () => {
+    mockWorkoutLiveModelQueries({ workout: null });
+    expect(() => replaceRoutineFromWorkout('workout-missing', 'routine-1')).toThrow('Treino não encontrado.');
+
+    mockWorkoutLiveModelQueries();
+    (getRoutineDetails as jest.Mock).mockReturnValue(null);
+    expect(() => replaceRoutineFromWorkout('workout-routine', 'routine-missing')).toThrow('Rotina não encontrada.');
+
+    mockWorkoutLiveModelQueries({ exercises: [] });
+    (getRoutineDetails as jest.Mock).mockReturnValue(createRoutineDetails());
+    expect(() => replaceRoutineFromWorkout('workout-routine', 'routine-1')).toThrow(
+      'O treino não tem exercícios para atualizar a rotina.',
+    );
+
+    expect(saveRoutine).not.toHaveBeenCalled();
+    expect(writeAuditLog).not.toHaveBeenCalled();
   });
 
   it('starts a workout from a saved workout and creates exercise blocks', () => {

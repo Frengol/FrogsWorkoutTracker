@@ -27,6 +27,7 @@ Escolha a versão e acesse os links oficiais para baixar:
 - Importação de histórico do Hevy via arquivo CSV.
 - Registro completo de treinos com séries, carga, repetições etc.
 - **Calculadora de anilhas** — nas séries de barra reta ou barra W, abre ao lado do Kg e mostra ao vivo, offline e em kg, as anilhas por lado com a barra e os pares que você ajustar. `Usar na série` aplica só o Kg daquela série.
+- **Rotinas a partir do histórico** — transforme qualquer treino concluído em uma rotina nova ou use-o para atualizar os exercícios de uma rotina existente, mantendo nome e pasta.
 - Histórico completo de treinos com busca e filtros por período.
 - Criação e edição de rotinas com supersets, notas, descanso personalizado por exercício e exercícios customizados.
 - Compartilhamento de treinos individuais ou múltiplos treinos em CSV.

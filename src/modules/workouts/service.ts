@@ -2078,6 +2078,39 @@ export const getRoutineUpdateSuggestionForWorkout = (workoutId: string) =>
     (suggestion) => ({ found: Boolean(suggestion), changedCount: suggestion?.changedExercisesCount ?? 0 }),
   );
 
+const keepRoutinePrivateLinks = (
+  input: RoutineComposerInput,
+  routineExercises: RoutineDetails['exercises'],
+): RoutineComposerInput => {
+  const linksByExerciseId = new Map<string, string[]>();
+  routineExercises.forEach((exercise) => {
+    const links = linksByExerciseId.get(exercise.exercise_id) ?? [];
+    links.push(exercise.private_link ?? '');
+    linksByExerciseId.set(exercise.exercise_id, links);
+  });
+
+  return {
+    ...input,
+    exercises: input.exercises.map((exercise) => ({
+      ...exercise,
+      privateLink: linksByExerciseId.get(exercise.exerciseId)?.shift() ?? exercise.privateLink,
+    })),
+  };
+};
+
+const applyWorkoutToRoutine = (model: WorkoutLiveModel, routineId: string, routineDetails: RoutineDetails) =>
+  saveRoutine(
+    keepRoutinePrivateLinks(
+      buildRoutineComposerInputFromWorkout(model, {
+        name: routineDetails.routine.name,
+        description: routineDetails.routine.description ?? '',
+        folderName: routineDetails.routine.folder_name ?? '',
+      }),
+      routineDetails.exercises,
+    ),
+    routineId,
+  );
+
 const updateRoutineFromWorkoutInternal = (workoutId: string) => {
   const model = getWorkoutLiveModel(workoutId);
   if (!model || model.workout.source !== 'routine' || !model.workout.routineId) {
@@ -2094,14 +2127,7 @@ const updateRoutineFromWorkoutInternal = (workoutId: string) => {
     return null;
   }
 
-  const routineId = saveRoutine(
-    buildRoutineComposerInputFromWorkout(model, {
-      name: routineDetails.routine.name,
-      description: routineDetails.routine.description ?? '',
-      folderName: routineDetails.routine.folder_name ?? '',
-    }),
-    model.workout.routineId,
-  );
+  const routineId = applyWorkoutToRoutine(model, model.workout.routineId, routineDetails);
 
   writeAuditLog('workout', workoutId, 'routine_updated_from_workout', {
     routineId,
@@ -2123,7 +2149,44 @@ export const updateRoutineFromWorkout = (workoutId: string) =>
     (routineId) => ({ updated: Boolean(routineId) }),
   );
 
-const saveQuickWorkoutAsRoutineInternal = (workoutId: string, routineName: string) => {
+const replaceRoutineFromWorkoutInternal = (workoutId: string, routineId: string) => {
+  const model = getWorkoutLiveModel(workoutId);
+  if (!model) {
+    throw new Error('Treino não encontrado.');
+  }
+
+  const routineDetails = getRoutineDetails(routineId);
+  if (!routineDetails) {
+    throw new Error('Rotina não encontrada.');
+  }
+
+  if (model.exercises.length === 0) {
+    throw new Error('O treino não tem exercícios para atualizar a rotina.');
+  }
+
+  const savedRoutineId = applyWorkoutToRoutine(model, routineId, routineDetails);
+
+  writeAuditLog('workout', workoutId, 'routine_replaced_from_workout', {
+    routineId: savedRoutineId,
+    exercises: model.exercises.length,
+  });
+
+  return savedRoutineId;
+};
+
+export const replaceRoutineFromWorkout = (workoutId: string, routineId: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.replaceRoutine',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'replace_routine_from_workout_failed',
+    },
+    () => replaceRoutineFromWorkoutInternal(workoutId, routineId),
+    (savedRoutineId) => ({ replaced: Boolean(savedRoutineId) }),
+  );
+
+const saveWorkoutAsRoutineInternal = (workoutId: string, routineName: string, { quickOnly }: { quickOnly: boolean }) => {
   const trimmedName = routineName.trim();
   if (!trimmedName) {
     throw new Error('Informe um nome para salvar o treino.');
@@ -2134,7 +2197,7 @@ const saveQuickWorkoutAsRoutineInternal = (workoutId: string, routineName: strin
     throw new Error('Treino não encontrado.');
   }
 
-  if (model.workout.source !== 'empty') {
+  if (quickOnly && model.workout.source !== 'empty') {
     throw new Error('Só treinos rápidos podem ser salvos na Biblioteca.');
   }
 
@@ -2156,7 +2219,19 @@ export const saveQuickWorkoutAsRoutine = (workoutId: string, routineName: string
       entity: { kind: 'workout', id: workoutId },
       errorCode: 'save_workout_as_routine_failed',
     },
-    () => saveQuickWorkoutAsRoutineInternal(workoutId, routineName),
+    () => saveWorkoutAsRoutineInternal(workoutId, routineName, { quickOnly: true }),
+    (routineId) => ({ saved: Boolean(routineId) }),
+  );
+
+export const saveWorkoutAsRoutine = (workoutId: string, routineName: string) =>
+  runDiagnosticOperation(
+    {
+      scope: 'service',
+      operation: 'workouts.saveAsRoutine',
+      entity: { kind: 'workout', id: workoutId },
+      errorCode: 'save_workout_as_routine_failed',
+    },
+    () => saveWorkoutAsRoutineInternal(workoutId, routineName, { quickOnly: false }),
     (routineId) => ({ saved: Boolean(routineId) }),
   );
 

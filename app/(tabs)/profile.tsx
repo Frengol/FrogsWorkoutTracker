@@ -20,10 +20,12 @@ import { exportWorkoutCsv, pickAndImportWorkoutCsvData } from '@/src/modules/dat
 import { createProfileFeatureTour } from '@/src/modules/feature-tours/definitions';
 import { useContextualFeatureTour } from '@/src/modules/feature-tours/use-contextual-feature-tour';
 import { getHistoryMenuPosition } from '@/src/modules/profile/history-menu-position';
+import { RoutinePickerItem, RoutinePickerModal } from '@/src/modules/routines/routine-picker-modal';
 import {
   deleteCompletedWorkoutHistory,
   listCompletedWorkoutsHistory,
-  saveQuickWorkoutAsRoutine,
+  replaceRoutineFromWorkout,
+  saveWorkoutAsRoutine,
 } from '@/src/modules/workouts/service';
 import { formatWorkoutSessionDateLabel, getWorkoutSessionDurationLine } from '@/src/modules/workouts/session-meta';
 import { useAppBootstrap } from '@/src/shared/config/app-bootstrap';
@@ -61,6 +63,11 @@ type CreateRoutineModalState = {
   workoutId: string;
   workoutTitle: string;
   name: string;
+};
+
+type UpdateRoutinePickerState = {
+  workoutId: string;
+  workoutTitle: string;
 };
 
 type HistoryItem = ReturnType<typeof listCompletedWorkoutsHistory>[number];
@@ -124,6 +131,7 @@ export default function ProfileScreen() {
   const [createRoutineModal, setCreateRoutineModal] = useState<CreateRoutineModalState | null>(null);
   const [createRoutineError, setCreateRoutineError] = useState('');
   const [isCreatingRoutine, setIsCreatingRoutine] = useState(false);
+  const [updateRoutinePicker, setUpdateRoutinePicker] = useState<UpdateRoutinePickerState | null>(null);
   const [isImportingWorkoutCsv, setIsImportingWorkoutCsv] = useState(false);
   const [historyImportFeedback, setHistoryImportFeedback] = useState('');
   const [profileSuccessNotice, setProfileSuccessNotice] = useState('');
@@ -414,7 +422,7 @@ export default function ProfileScreen() {
 
     try {
       setIsCreatingRoutine(true);
-      const routineId = saveQuickWorkoutAsRoutine(createRoutineModal.workoutId, trimmedName);
+      const routineId = saveWorkoutAsRoutine(createRoutineModal.workoutId, trimmedName);
       if (!routineId) {
         throw new Error('Não foi possível criar a rotina.');
       }
@@ -426,6 +434,42 @@ export default function ProfileScreen() {
       setCreateRoutineError(error instanceof Error ? error.message : 'Não foi possível criar a rotina.');
     } finally {
       setIsCreatingRoutine(false);
+    }
+  };
+
+  const handleOpenUpdateRoutinePicker = (workoutId: string, workoutTitle: string) => {
+    setOpenHistoryMenu(null);
+    setHistoryImportFeedback('');
+    setUpdateRoutinePicker({ workoutId, workoutTitle });
+  };
+
+  const handleSelectRoutineToUpdate = async (routine: RoutinePickerItem) => {
+    if (!updateRoutinePicker) {
+      return;
+    }
+
+    const { workoutId } = updateRoutinePicker;
+    setUpdateRoutinePicker(null);
+    const confirmed = await dialog.confirm({
+      title: 'Atualizar rotina',
+      message: `Substituir os exercícios de “${routine.name}” pelos deste treino? O nome e a pasta da rotina continuam iguais.`,
+      confirmLabel: 'Atualizar',
+      tone: 'danger',
+    });
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      const routineId = replaceRoutineFromWorkout(workoutId, routine.id);
+      if (!routineId) {
+        throw new Error('Não foi possível atualizar a rotina.');
+      }
+
+      setHistoryImportFeedback(`Rotina “${routine.name}” atualizada.`);
+    } catch (error) {
+      setHistoryImportFeedback(error instanceof Error ? error.message : 'Não foi possível atualizar a rotina.');
     }
   };
 
@@ -780,18 +824,26 @@ export default function ProfileScreen() {
                 testID={`btn-profile-history-edit-${openHistoryMenu.workoutId}`}>
                 <Text style={styles.historyMenuItemText}>Editar</Text>
               </Pressable>
-              {openHistoryMenu.source === 'empty' ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Criar rotina a partir do treino ${openHistoryMenu.title}`}
-                  onPress={() => {
-                    handleOpenCreateRoutineModal(openHistoryMenu.workoutId, openHistoryMenu.title);
-                  }}
-                  style={styles.historyMenuItem}
-                  testID={`btn-profile-history-create-routine-${openHistoryMenu.workoutId}`}>
-                  <Text style={styles.historyMenuItemText}>Criar rotina</Text>
-                </Pressable>
-              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Criar rotina a partir do treino ${openHistoryMenu.title}`}
+                onPress={() => {
+                  handleOpenCreateRoutineModal(openHistoryMenu.workoutId, openHistoryMenu.title);
+                }}
+                style={styles.historyMenuItem}
+                testID={`btn-profile-history-create-routine-${openHistoryMenu.workoutId}`}>
+                <Text style={styles.historyMenuItemText}>Criar rotina</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Atualizar uma rotina a partir do treino ${openHistoryMenu.title}`}
+                onPress={() => {
+                  handleOpenUpdateRoutinePicker(openHistoryMenu.workoutId, openHistoryMenu.title);
+                }}
+                style={styles.historyMenuItem}
+                testID={`btn-profile-history-update-routine-${openHistoryMenu.workoutId}`}>
+                <Text style={styles.historyMenuItemText}>Atualizar rotina</Text>
+              </Pressable>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Compartilhar treino ${openHistoryMenu.title} em CSV`}
@@ -860,6 +912,16 @@ export default function ProfileScreen() {
           </Pressable>
         </Pressable>
       </Modal>
+
+      <RoutinePickerModal
+        visible={updateRoutinePicker != null}
+        title="Escolha a rotina para atualizar"
+        onClose={() => setUpdateRoutinePicker(null)}
+        onSelectRoutine={(routine) => {
+          handleSelectRoutineToUpdate(routine).catch(() => undefined);
+        }}
+        testIDPrefix="profile-history-routine-picker"
+      />
 
       <AppDatePickerModal
         visible={pickerField != null}

@@ -15,7 +15,12 @@ jest.mock('react-native/Libraries/Modal/Modal', () => {
 jest.mock('@/src/modules/workouts/service', () => ({
   deleteCompletedWorkoutHistory: jest.fn(() => true),
   listCompletedWorkoutsHistory: jest.fn(),
-  saveQuickWorkoutAsRoutine: jest.fn(() => 'routine-1'),
+  replaceRoutineFromWorkout: jest.fn(() => 'routine-2'),
+  saveWorkoutAsRoutine: jest.fn(() => 'routine-1'),
+}));
+
+jest.mock('@/src/modules/routines/service', () => ({
+  listRoutines: jest.fn(() => []),
 }));
 
 jest.mock('@/src/modules/data-transfer/service', () => ({
@@ -32,7 +37,13 @@ import { Keyboard, Linking, StyleSheet } from 'react-native';
 
 import ProfileScreen from '@/app/(tabs)/profile';
 import { exportWorkoutCsv, pickAndImportWorkoutCsvData } from '@/src/modules/data-transfer/service';
-import { deleteCompletedWorkoutHistory, listCompletedWorkoutsHistory, saveQuickWorkoutAsRoutine } from '@/src/modules/workouts/service';
+import { listRoutines } from '@/src/modules/routines/service';
+import {
+  deleteCompletedWorkoutHistory,
+  listCompletedWorkoutsHistory,
+  replaceRoutineFromWorkout,
+  saveWorkoutAsRoutine,
+} from '@/src/modules/workouts/service';
 import { useAppBootstrap } from '@/src/shared/config/app-bootstrap';
 import { clearProfileSuccessNotice, setProfileSuccessNotice } from '@/src/shared/config/profile-success-notice';
 import { VOLUNTARY_CONTRIBUTION_URL } from '@/src/shared/config/voluntary-contribution';
@@ -101,6 +112,7 @@ describe('ProfileScreen', () => {
       refresh: mockRefreshBootstrap,
     });
     (pickAndImportWorkoutCsvData as jest.Mock).mockResolvedValue(null);
+    (listRoutines as jest.Mock).mockReturnValue([]);
     (listCompletedWorkoutsHistory as jest.Mock).mockImplementation(({ offset, dateFrom, dateTo }) => {
       if (dateFrom && dateTo) {
         return [createHistoryItem(9)];
@@ -516,7 +528,7 @@ describe('ProfileScreen', () => {
     fireEvent.changeText(screen.getByTestId('input-profile-history-create-routine-name'), 'Upper histórico');
     fireEvent.press(screen.getByTestId('btn-profile-history-create-routine-confirm'));
 
-    expect(saveQuickWorkoutAsRoutine).toHaveBeenCalledWith('workout-1', 'Upper histórico');
+    expect(saveWorkoutAsRoutine).toHaveBeenCalledWith('workout-1', 'Upper histórico');
     await waitFor(() => expect(screen.queryByTestId('modal-profile-history-create-routine')).toBeNull());
     expect(screen.getByText('Rotina criada na Biblioteca.')).toBeTruthy();
   });
@@ -533,7 +545,7 @@ describe('ProfileScreen', () => {
     await waitFor(() => expect(screen.getByTestId('modal-profile-history-create-routine')).toBeTruthy());
     fireEvent.press(screen.getByTestId('btn-profile-history-create-routine-cancel'));
 
-    expect(saveQuickWorkoutAsRoutine).not.toHaveBeenCalled();
+    expect(saveWorkoutAsRoutine).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByTestId('modal-profile-history-create-routine')).toBeNull());
   });
 
@@ -550,7 +562,7 @@ describe('ProfileScreen', () => {
     fireEvent.changeText(screen.getByTestId('input-profile-history-create-routine-name'), '   ');
     fireEvent.press(screen.getByTestId('btn-profile-history-create-routine-confirm'));
 
-    expect(saveQuickWorkoutAsRoutine).not.toHaveBeenCalled();
+    expect(saveWorkoutAsRoutine).not.toHaveBeenCalled();
     expect(screen.getByText('Informe um nome para criar a rotina.')).toBeTruthy();
     expect(screen.getByTestId('modal-profile-history-create-routine')).toBeTruthy();
   });
@@ -592,15 +604,116 @@ describe('ProfileScreen', () => {
     keyboardSpy.mockRestore();
   });
 
-  it('does not offer routine creation for workouts that started from a saved routine', async () => {
+  it('offers creating and updating routines for workouts that started from a saved routine', async () => {
     const screen = renderScreen(<ProfileScreen />);
 
     fireEvent.press(screen.getByTestId('btn-profile-history-menu-workout-2'), {
       nativeEvent: { pageX: 320, pageY: 420 },
     });
 
-    await waitFor(() => expect(screen.getByTestId('btn-profile-history-edit-workout-2')).toBeTruthy());
-    expect(screen.queryByTestId('btn-profile-history-create-routine-workout-2')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('btn-profile-history-create-routine-workout-2')).toBeTruthy());
+    expect(screen.getByTestId('btn-profile-history-update-routine-workout-2')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('btn-profile-history-create-routine-workout-2'));
+
+    await waitFor(() => expect(screen.getByTestId('modal-profile-history-create-routine')).toBeTruthy());
+    expect(screen.getByDisplayValue('Treino 2')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('btn-profile-history-create-routine-confirm'));
+
+    expect(saveWorkoutAsRoutine).toHaveBeenCalledWith('workout-2', 'Treino 2');
+  });
+
+  it('updates a chosen routine from a history workout after confirmation', async () => {
+    (listRoutines as jest.Mock).mockReturnValue([
+      { id: 'routine-2', name: 'Peito A', description: null, source: 'custom', estimated_minutes: 30, folder_name: 'Força', exercises_count: 3 },
+      { id: 'routine-3', name: 'Costas B', description: null, source: 'custom', estimated_minutes: 30, folder_name: null, exercises_count: 1 },
+    ]);
+    const screen = renderScreen(<ProfileScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-profile-history-menu-workout-1'), {
+      nativeEvent: { pageX: 320, pageY: 420 },
+    });
+    await waitFor(() => expect(screen.getByTestId('btn-profile-history-update-routine-workout-1')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('btn-profile-history-update-routine-workout-1'));
+
+    await waitFor(() => expect(screen.getByTestId('modal-profile-history-routine-picker')).toBeTruthy());
+    expect(screen.queryByTestId('modal-profile-history-menu-backdrop')).toBeNull();
+    expect(screen.getByText('Peito A')).toBeTruthy();
+    expect(screen.getByText('Força · 3 exercícios')).toBeTruthy();
+    expect(screen.getByText('Costas B')).toBeTruthy();
+    expect(screen.getByText('1 exercício')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('item-profile-history-routine-picker-routine-2'));
+
+    await waitFor(() => expect(screen.getByTestId('modal-app-dialog')).toBeTruthy());
+    expect(screen.getByText('Atualizar rotina')).toBeTruthy();
+    expect(
+      screen.getByText('Substituir os exercícios de “Peito A” pelos deste treino? O nome e a pasta da rotina continuam iguais.'),
+    ).toBeTruthy();
+    expect(screen.queryByTestId('modal-profile-history-routine-picker')).toBeNull();
+    fireEvent.press(screen.getByTestId('btn-app-dialog-confirm'));
+
+    await waitFor(() => expect(replaceRoutineFromWorkout).toHaveBeenCalledWith('workout-1', 'routine-2'));
+    await waitFor(() => expect(screen.getByText('Rotina “Peito A” atualizada.')).toBeTruthy());
+  });
+
+  it('does not update the routine when the user cancels the confirmation', async () => {
+    (listRoutines as jest.Mock).mockReturnValue([
+      { id: 'routine-2', name: 'Peito A', description: null, source: 'custom', estimated_minutes: 30, folder_name: null, exercises_count: 3 },
+    ]);
+    const screen = renderScreen(<ProfileScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-profile-history-menu-workout-2'), {
+      nativeEvent: { pageX: 320, pageY: 420 },
+    });
+    await waitFor(() => expect(screen.getByTestId('btn-profile-history-update-routine-workout-2')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('btn-profile-history-update-routine-workout-2'));
+    await waitFor(() => expect(screen.getByTestId('item-profile-history-routine-picker-routine-2')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('item-profile-history-routine-picker-routine-2'));
+
+    await waitFor(() => expect(screen.getByTestId('btn-app-dialog-cancel')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('btn-app-dialog-cancel'));
+
+    await waitFor(() => expect(screen.queryByTestId('modal-app-dialog')).toBeNull());
+    expect(replaceRoutineFromWorkout).not.toHaveBeenCalled();
+  });
+
+  it('shows an inline error when updating the routine fails', async () => {
+    (listRoutines as jest.Mock).mockReturnValue([
+      { id: 'routine-2', name: 'Peito A', description: null, source: 'custom', estimated_minutes: 30, folder_name: null, exercises_count: 3 },
+    ]);
+    (replaceRoutineFromWorkout as jest.Mock).mockImplementationOnce(() => {
+      throw new Error('Rotina não encontrada.');
+    });
+    const screen = renderScreen(<ProfileScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-profile-history-menu-workout-2'), {
+      nativeEvent: { pageX: 320, pageY: 420 },
+    });
+    await waitFor(() => expect(screen.getByTestId('btn-profile-history-update-routine-workout-2')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('btn-profile-history-update-routine-workout-2'));
+    await waitFor(() => expect(screen.getByTestId('item-profile-history-routine-picker-routine-2')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('item-profile-history-routine-picker-routine-2'));
+    await waitFor(() => expect(screen.getByTestId('btn-app-dialog-confirm')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('btn-app-dialog-confirm'));
+
+    await waitFor(() => expect(screen.getByText('Rotina não encontrada.')).toBeTruthy());
+  });
+
+  it('shows an empty state and closes the routine picker without updating anything', async () => {
+    const screen = renderScreen(<ProfileScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-profile-history-menu-workout-1'), {
+      nativeEvent: { pageX: 320, pageY: 420 },
+    });
+    await waitFor(() => expect(screen.getByTestId('btn-profile-history-update-routine-workout-1')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('btn-profile-history-update-routine-workout-1'));
+
+    await waitFor(() => expect(screen.getByText('Nenhuma rotina na Biblioteca.')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('btn-profile-history-routine-picker-close'));
+
+    await waitFor(() => expect(screen.queryByTestId('modal-profile-history-routine-picker')).toBeNull());
+    expect(replaceRoutineFromWorkout).not.toHaveBeenCalled();
   });
 
   it('shows an inline error when sharing a history workout fails', async () => {
