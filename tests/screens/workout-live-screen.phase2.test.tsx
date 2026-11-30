@@ -1113,6 +1113,46 @@ describe('LiveWorkoutScreen phase 2', () => {
     expect(lastRepsUpdateOrder).toBeLessThan((finishWorkout as jest.Mock).mock.invocationCallOrder[0]);
   });
 
+  it('offers the plate calculator only on strength barbell or EZ bar sets', () => {
+    const model = createLiveModel();
+    Object.assign(model.exercises[0].exercise, { equipment: 'barbell', modality: 'strength' });
+    Object.assign(model.exercises[1].exercise, { equipment: 'dumbbell', modality: 'strength' });
+    (getWorkoutLiveModel as jest.Mock).mockReturnValue(model);
+    const screen = renderScreen(<LiveWorkoutScreen />);
+
+    expect(screen.getByTestId('btn-workout-live-plate-calculator-set-1')).toBeTruthy();
+    expect(screen.getByTestId('btn-workout-live-plate-calculator-set-2')).toBeTruthy();
+    expect(screen.queryByTestId('btn-workout-live-plate-calculator-set-3')).toBeNull();
+  });
+
+  it('applies only the calculated Kg to the linked set and keeps the plate setup on the screen', () => {
+    const model = createLiveModel();
+    Object.assign(model.exercises[0].exercise, { equipment: 'ez_bar', modality: 'strength' });
+    model.exercises[0].sets[1].isCompleted = true;
+    (getWorkoutLiveModel as jest.Mock).mockReturnValue(model);
+    const screen = renderScreen(<LiveWorkoutScreen />);
+
+    fireEvent.press(screen.getByTestId('btn-workout-live-plate-calculator-set-2'));
+    expect(screen.getByText('Supino reto · Série 1')).toBeTruthy();
+    expect(screen.getByTestId('input-plate-calculator-total').props.value).toBe('40');
+
+    fireEvent.press(screen.getByTestId('btn-plate-calculator-plus-20000'));
+    fireEvent.changeText(screen.getByTestId('input-plate-calculator-total'), '102,5');
+    fireEvent.press(screen.getByTestId('btn-plate-calculator-apply'));
+
+    expect(updateSetEntryFields).toHaveBeenCalledTimes(1);
+    expect(updateSetEntryFields).toHaveBeenCalledWith({ setId: 'set-2', values: { weight_kg: 102.5 } });
+    expect(completeSetEntry).not.toHaveBeenCalled();
+    expect(undoCompleteSetEntry).not.toHaveBeenCalled();
+    expect(screen.getByText('102.5')).toBeTruthy();
+    expect(screen.queryByTestId('input-plate-calculator-total')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('btn-workout-live-plate-calculator-set-1'));
+    expect(screen.getByTestId('text-plate-calculator-pairs-20000').props.children).toBe(2);
+    fireEvent.press(screen.getByTestId('btn-plate-calculator-close'));
+    expect(updateSetEntryFields).toHaveBeenCalledTimes(1);
+  });
+
   it('hides provisional PR feedback when a completed set is corrected', () => {
     const completedModel = createLiveModel();
     completedModel.exercises[0].sets[1].isCompleted = true;

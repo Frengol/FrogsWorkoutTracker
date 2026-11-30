@@ -66,6 +66,8 @@ import {
 } from '@/src/modules/workouts/session-meta';
 import { getOngoingWorkoutElapsedSeconds } from '@/src/modules/workouts/live-workout-clock';
 import { SeriesNumberInput } from '@/src/modules/workouts/series-number-input';
+import { createDefaultPlateSetup, isPlateCalculatorEligible } from '@/src/modules/workouts/plate-calculator';
+import { PlateCalculatorSheet } from '@/src/modules/workouts/plate-calculator-sheet';
 import { PreviousValuesButton } from '@/src/modules/workouts/previous-values-button';
 import {
   LiveWorkoutAutosaveController,
@@ -104,6 +106,7 @@ import { acknowledgeExpiredRestVisual, markExpiredRestIfNeeded } from '@/src/mod
 const liveSetTypeCycle = ['warmup', 'normal', 'failure'] as const;
 const REST_TIMER_LIST_GUARD_HEIGHT = 260;
 const PR_FEEDBACK_TIMEOUT_MS = 10000;
+const PLATE_BUTTON_WIDTH = 36;
 
 const normalizeDecimalInput = (value: string) => {
   const normalized = value.replace(',', '.').replace(/[^0-9.]/g, '');
@@ -283,6 +286,13 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
   const [workoutNoteInput, setWorkoutNoteInput] = useState(() => model?.workout.generalNote ?? '');
   const [cardioInputs, setCardioInputs] = useState<Record<string, CardioInputDraft>>(() => buildCardioInputState(model));
   const [exercisePickerMode, setExercisePickerMode] = useState<ExercisePickerMode>(null);
+  const [plateTarget, setPlateTarget] = useState<{
+    setId: string;
+    exerciseName: string;
+    seriesLabel: string;
+    initialKg: string;
+  } | null>(null);
+  const [plateSetup, setPlateSetup] = useState(createDefaultPlateSetup);
   const [isAppActive, setIsAppActive] = useState(() => isVisibleAppState(AppState.currentState));
   const [hasAutosaveError, setHasAutosaveError] = useState(false);
   const keyboardHeight = useKeyboardHeight(true);
@@ -962,6 +972,15 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
     setExercisePickerMode(null);
   };
 
+  const applyPlateTotal = (kgText: string) => {
+    const setId = plateTarget?.setId;
+    setPlateTarget(null);
+    if (setId && setInputsRef.current[setId]) {
+      updateSetInput(setId, 'weightInput', kgText);
+      focusSetInExerciseList(setId);
+    }
+  };
+
   const selectExercise = (exerciseId: string) => {
     if (!flushLiveInputs()) {
       return;
@@ -992,6 +1011,7 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
   const renderExerciseCard = ({ item, drag, isActive }: { item: ExerciseRow; drag: () => void; isActive: boolean }) => {
     const cardioExercise = isCardioExercise(item.exercise);
     const cardioMachine = usesCardioMachineFields(item.exercise);
+    const plateCalculatorEligible = isPlateCalculatorEligible(item.exercise);
     const cardioSet = cardioExercise ? item.sets[0] : null;
     const cardioDraft = cardioSet ? cardioInputs[cardioSet.id] ?? createCardioInputDraft(cardioSet) : null;
     const activeSetId = item.sets.find((set) => !set.isCompleted)?.id ?? null;
@@ -1185,7 +1205,14 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
             <View style={styles.tableHeader}>
               <Text style={[styles.tableHeaderText, styles.seriesColumn]}>Série</Text>
               <Text style={[styles.tableHeaderText, styles.previousColumn]}>Anterior</Text>
-              <Text style={[styles.tableHeaderText, styles.valueColumn]}>Kg</Text>
+              <Text
+                style={[
+                  styles.tableHeaderText,
+                  styles.valueColumn,
+                  plateCalculatorEligible ? styles.plateHeaderOffset : null,
+                ]}>
+                Kg
+              </Text>
               <Text style={[styles.tableHeaderText, styles.valueColumn]}>Reps</Text>
               <Text style={[styles.tableHeaderText, styles.completeColumn]}>✓</Text>
             </View>
@@ -1275,6 +1302,24 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
                       style={[styles.cellInput, set.id === activeSetId ? styles.cellInputActive : null]}
                       testID={`input-workout-live-weight-${set.id}`}
                     />
+
+                    {plateCalculatorEligible ? (
+                      <Pressable
+                        accessibilityLabel={`Calculadora de anilhas da série ${set.seriesLabel}`}
+                        accessibilityRole="button"
+                        onPress={() =>
+                          setPlateTarget({
+                            setId: set.id,
+                            exerciseName: item.exercise.name,
+                            seriesLabel: set.seriesLabel,
+                            initialKg: setInputsRef.current[set.id]?.weightInput ?? '',
+                          })
+                        }
+                        style={styles.plateButton}
+                        testID={`btn-workout-live-plate-calculator-${set.id}`}>
+                        <Ionicons color={colors.primary} name="calculator-outline" size={20} />
+                      </Pressable>
+                    ) : null}
 
                     <SeriesNumberInput
                       accessibilityLabel={`Repetições da série ${set.seriesLabel}`}
@@ -1487,6 +1532,17 @@ function ActiveLiveWorkoutScreen({ workoutId, focusSetId }: { workoutId: string;
         title={exercisePickerMode?.kind === 'replace' ? 'Trocar exercício' : 'Adicionar exercício'}
         visible={exercisePickerMode != null}
       />
+
+      <PlateCalculatorSheet
+        exerciseName={plateTarget?.exerciseName ?? ''}
+        initialKg={plateTarget?.initialKg ?? ''}
+        onApply={applyPlateTotal}
+        onClose={() => setPlateTarget(null)}
+        onSetupChange={setPlateSetup}
+        setLabel={plateTarget?.seriesLabel ?? ''}
+        setup={plateSetup}
+        visible={plateTarget != null}
+      />
     </AppScreen>
   );
 }
@@ -1696,6 +1752,19 @@ const styles = StyleSheet.create({
   completeColumn: {
     width: 42,
     textAlign: 'center',
+  },
+  plateHeaderOffset: {
+    marginRight: PLATE_BUTTON_WIDTH + spacing.sm,
+  },
+  plateButton: {
+    width: PLATE_BUTTON_WIDTH,
+    height: 40,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.panel,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   seriesCell: {
     width: 42,

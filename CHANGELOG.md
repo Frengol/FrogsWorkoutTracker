@@ -1,4 +1,9 @@
 # Changelog
+
+## Próxima versão
+
+- Treino ao vivo ganhou a calculadora de anilhas, ao lado do Kg de cada série de barra reta ou barra W em exercícios de força. Ela mostra ao vivo, offline e em kg, a montagem com menos anilhas por lado usando os pares disponíveis (ajustáveis com − e +, com opção de adicionar outros pesos), e `Usar na série` grava somente o Kg daquela série pelo autosave existente. A configuração vale enquanto a tela do treino estiver aberta.
+
 ## v0.1.9-beta - Catálogo revisado, filtro no seletor de exercícios e descanso com notificação exata.
 
 - Novo tour contextual para usuários novos e atuais, com spotlight sobre as principais funções de cada seção e opção para concluir, não mostrar novamente ou reexibir as dicas pelas Configurações.
